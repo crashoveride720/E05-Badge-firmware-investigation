@@ -39,3 +39,28 @@ The installed app and analyzed APK are different builds. Results derived from th
 ## Firmware artifact status
 
 No firmware binary has been downloaded or verified. The available APK did not contain an identified E05 firmware image.
+
+
+## E05 regulatory identity (public FCC record)
+
+- FCC ID: `2BTHH-E05`
+- Product: Electronic Badge, model E05
+- Applicant / manufacturer: Shenzhen Leyouzhichuang Technology Co., Ltd.
+- FCC grant date: 2026-07-22
+- FCC exhibits include internal photos, BLE test report, BT test reports, and user manuals.
+- Public record: https://fccid.io/2BTHH-E05
+
+This independently confirms the E05 product identity and manufacturer. It does not identify the firmware image or the OTA adaptation number.
+
+## OTA serial provenance in ZRun APK build 2026112019
+
+Static DEX cross-reference shows the app persists OTA preflight values after the proprietary `0x61` bind-confirmation response:
+
+- `device_serial_num` from `BindResponse.getSerialNumber()`
+- `device_firmware_version` from `BindResponse.getFirmwaVersion()`
+- `device_ui_version` from `BindResponse.getUiVersion()`
+- `device_mac` from the Bluetooth device address
+
+The corresponding callback is `com.qix.library.orchestration.BindListener.onBindConfirmed`, implemented by the app's `ZrBindListener` class. The response object is constructed by `com.qix.library.command.ReceiveCommandParse.bindResponseParse(byte[])`.
+
+The generic Device Information serial `000000` is not the value the OTA checker reads. The actual proprietary bind response payload has not been captured in the supplied evidence, so the E05 adaptation serial remains unknown.
