@@ -203,3 +203,24 @@ The supplied 2.9.9 APK (SHA-256 `294d88470b554d5351297777fbfde3112d160c93578d4e3
 ### Remaining acquisition blocker
 
 The app's OTA check requires the stored integer `device_serial_num` and the device firmware version. The APK code reads that preference but the inspected call sites do not establish how the E05-specific value is initially populated. The OTA API endpoint tests so far have produced 404 (single slash) or an explicit illegal-request response (double slash); none returned an OTA record or `download_address`. No firmware has been downloaded.
+
+
+### Critical OTA input source identified: 0x61 BindResponse
+
+A full DEX cross-reference found the app's actual source for the OTA preflight preferences. In `Lvl/b.onBindConfirmed(BindResponse)`, which is reached after the proprietary 0x61 bind-confirmation response, the app persists:
+
+- `device_mac` from `BluetoothDevice.getAddress()`
+- `device_firmware_version` from `BindResponse.getFirmwaVersion()`
+- `device_serial_num` from `BindResponse.getSerialNumber()` (boxed as an Integer)
+- `device_ui_version` from `BindResponse.getUiVersion()`
+- `function_bytes` from `BindResponse.getFunctionBytes()`
+
+This is the source of the OTA preflight serial/version values. The standard GATT Device Information serial `000000` is not the source used here.
+
+The Qix library's `com.qix.library.command.ReceiveCommandParse.bindResponseParse(byte[])` constructs this `BindResponse`. Its DEX call sequence parses fields from the received command payload and calls setters for firmware version, serial number, platform, function config fields, and UI version. The response model exposes these as typed properties. The bind-confirmation handler logs the serial value and commits it to MMKV.
+
+This is static APK analysis only. No connection to the badge was made and no BLE command was sent. The actual E05 0x61 payload and its parsed serial value are not present in the supplied APK, so the device-specific integer is still unknown.
+
+### Why this matters for firmware retrieval
+
+The OTA endpoint's `model` value is derived from the integer stored as `device_serial_num`, with the OTA resolver applying the version/serial mapping. Therefore, using the advertising name `E05` or the generic Device Information serial `000000` in the manual HTTP request cannot reproduce the app's request accurately. The next code trace is the exact 0x61 payload field layout and the OTA request's HTTP wrapper/headers, so the missing value and server rejection can be addressed with evidence rather than guessed values.
