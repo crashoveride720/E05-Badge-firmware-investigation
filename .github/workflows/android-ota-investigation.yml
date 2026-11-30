@@ -24,8 +24,12 @@ jobs:
       - name: Checkout investigation repository
         uses: actions/checkout@v4
 
-      - name: Install Android SDK and emulator
-        uses: android-actions/setup-android@v3
+      - name: Prepare preinstalled Android SDK command-line tools
+        run: |
+          set -euo pipefail
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
 
       - name: Install emulator system image
         run: |
