@@ -249,3 +249,14 @@ For example, `7.8.0` becomes integer `780`. In `bindResponseParse(byte[])`, the 
 This explains why the bundled `qxOtaConfig.json` serial keys are in the 780/783/790 range: they are consistent with protocol-version encodings such as `7.8.0`, `7.8.3`, and `7.9.0`. This is a strong structural explanation, not proof that the E05 uses one of those exact pact versions. The exact E05 serial still requires its actual proprietary bind-response payload.
 
 The user's previously supplied `C2E6FD03` value is 20 bytes; `bindResponseParse` rejects inputs shorter than 23 bytes. It is not a valid complete payload for extracting the OTA serial.
+
+
+### E05 firmware ownership and update responsibility — public-source confirmation
+
+The E05's FCC equipment authorization identifies the product as model `E05`, FCC ID `2BTHH-E05`, with applicant/manufacturer Shenzhen Leyouzhichuang Technology Co., Ltd. Public FCC record: https://fccid.io/2BTHH-E05
+
+ZRun's own privacy statement (updated 2026-10-14) says that for devices manufactured by Shenzhen Zijun Technology, ZRun provides only the device-upgrade path; the device manufacturer supplies the firmware version and is responsible for version quality and upgrade results. Source: https://www.zgntec.com/Android/PrivacyPolicy_en.html (section 1.2).
+
+The E05 FCC applicant is not the same company named in the ZRun privacy statement. This means the ZRun backend may be acting as a delivery intermediary, while the E05 manufacturer is responsible for the firmware image. The public E05 manual/FCC records located so far do not publish a firmware binary or a direct firmware download URL.
+
+This does not replace the APK/API investigation. It establishes the likely responsibility boundary and provides a manufacturer identity for escalation if the ZRun delivery route is broken.
