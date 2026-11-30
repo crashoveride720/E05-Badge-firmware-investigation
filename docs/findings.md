@@ -282,3 +282,16 @@ This is a static path trace from the supplied APK, not evidence that either file
 The analyzed APK declares `allowBackup=true` but has no `android:debuggable` application attribute (therefore the default is non-debuggable). Consequently, `adb shell run-as com.zijun.zrun` is not expected to work on this build. The firmware staging directory is app-private internal storage, not the public Downloads directory. A backup-based extraction may be possible depending on the app's backup rules and Android version, but is not yet verified.
 
 The OTA check itself logs the new-version download URL in the app's logger as `发现新版本（type=...），下载地址：...` (“new version found … download address …”). The bind callback also logs the proprietary serial. Capturing the app's existing logs is therefore the lowest-impact way to obtain both the actual E05 request identity and the returned firmware URL without manually reproducing the API request.
+
+
+### Non-root extraction path: Android app backup rules
+
+The supplied APK manifest has `android:allowBackup=true`. Its referenced full-backup and Android 12+ data-extraction XML resources are empty root elements with no explicit excludes. This indicates the app's eligible private files (including `files/logs/` and `files/upgrade/`) are not explicitly excluded by the APK's backup rules.
+
+Because the package is non-debuggable, `run-as` is not expected to work. ADB app backup is a potential non-root alternative:
+
+```sh
+adb backup -f zrun.ab -noapk com.zijun.zrun
+```
+
+If the phone's Android build still permits legacy ADB backup, the resulting archive can contain the app's MMKV preferences and private files. That could provide the already-stored `device_serial_num`, firmware/UI versions, and bind logs without a new BLE session. It could also provide the downloaded `.ufw` after a successful app download. This route is **not yet tested** on the user's Samsung device / Android version.
