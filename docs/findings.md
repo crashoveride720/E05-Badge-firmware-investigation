@@ -224,3 +224,14 @@ This is static APK analysis only. No connection to the badge was made and no BLE
 ### Why this matters for firmware retrieval
 
 The OTA endpoint's `model` value is derived from the integer stored as `device_serial_num`, with the OTA resolver applying the version/serial mapping. Therefore, using the advertising name `E05` or the generic Device Information serial `000000` in the manual HTTP request cannot reproduce the app's request accurately. The next code trace is the exact 0x61 payload field layout and the OTA request's HTTP wrapper/headers, so the missing value and server rejection can be addressed with evidence rather than guessed values.
+
+
+### Bind-response packet parser and request-wrapper details
+
+The supplied APK's Qix parser implementation is `com.qix.library.command.ReceiveCommandParse.bindResponseParse(byte[])` (classes3.dex). It checks the incoming payload length before constructing the `BindResponse`; the minimum-length check is 23 bytes. The user-supplied 20-byte value from characteristic `C2E6FD03` is therefore not sufficient to be treated as a complete input to this parser. It must not be decoded as the OTA serial without further evidence.
+
+The parser then extracts protocol/version and device fields and populates `BindResponse`, which is committed by the app's bind-confirmation callback. The exact integer serial calculation still needs a clean instruction-level trace; no serial value is inferred from the 20-byte characteristic sample.
+
+The OTA HTTP helper `com.zijun.zrun.ui.upgrade.a$e.j` adds the request header `Content-type: application/json` and passes a JSON object to the request builder. The inspected request body contains the four keys `model`, `type`, `version`, and `appversion`; this method does not add a separate API token or authorization header. This does not rule out global OkHttp interceptors, which are a separate layer.
+
+The URL construction in this APK still concatenates the base `https://www.zgntec.com/hy-cloud/app/` with `/upgrade`, creating `/hy-cloud/app//upgrade`. Direct requests to that path have been rejected by the server as an illegal request; the normalized single-slash path returned 404. The provided APK's OTA check is therefore not yet demonstrated to be a working route against the current server.
