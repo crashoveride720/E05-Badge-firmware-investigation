@@ -468,3 +468,41 @@ The existing static trace already establishes the request skeleton:
 The direct HTTP tests previously performed were rejected by the server. They must not be repeated unchanged. The next useful evidence is the app's own runtime request and response, including any global OkHttp interceptor headers and the exact server response fields that lead to the UI message `Already the latest version`.
 
 No firmware URL or firmware binary has been obtained. The emulator run is intended to reduce uncertainty about app startup and runtime logging; it cannot substitute for the actual E05 bind values.
+
+
+### GitHub Actions emulator Run #9 — 2026-11-30
+
+Run #9 (46526886217, commit 5db69d00af9b02690a80500d486e44ed596ed053) completed with a failed job after the Android 15 emulator reported sys.boot_completed=1.
+
+Verified step results:
+- SDK preparation and Android 15 x86_64 system-image installation: passed.
+- Exact ZRun APK download and SHA-256 verification: passed.
+- Android emulator creation and boot: passed. The runner had no KVM access and used QEMU TCG software emulation.
+- ZRun APK installation: failed.
+- ZRun launch/runtime capture: skipped because installation failed.
+- Artifact upload: passed.
+
+The exact install error was:
+
+```text
+Performing Streamed Install
+adb: failed to install artifacts/zrun.apk:
+cmd: Failure calling service package: Broken pipe (32)
+```
+
+The APK in the artifact is 362,567,428 bytes and is the exact retained binary. The uploaded artifact is e05-android-emulator-results, artifact ID 15429678388, SHA-256 a1e448eee539fee31d90c1001ba63babcaec34bc413f1028a89db0288a563089. Its contents are the APK plus three empty external-storage inventory files. No ZRun runtime logs, screenshot, app-private files, or firmware binary were captured. The empty inventory files are not evidence that no firmware exists in app-private storage.
+
+Run #9 therefore establishes that the emulator can boot and the APK can be delivered to the runner, but it does not establish that ZRun installs, launches, or reaches its OTA check. No firmware URL or firmware image was acquired.
+
+### Run #9 installation failure — recovery change
+
+The install error occurred after boot, at the Android PackageManager service boundary. The run did not capture enough guest-side diagnostics to determine whether PackageManager had crashed, the guest was resource constrained, or streamed installation failed for another reason. Do not state a definitive root cause.
+
+The workflow was updated in commit 9c13966c251cbffb4ed2ea89b613f6b1b9a0a458 to:
+- record PackageManager service status, Android version, and /data free space before installation;
+- wait 45 seconds after the slow TCG boot;
+- attempt installation using adb install --no-streaming -r;
+- if that fails, preserve PackageManager/service/storage/logcat/emulator diagnostics, reboot Android, wait for full boot, and retry once;
+- record the installed package version if successful.
+
+This is a targeted recovery for the observed PackageManager broken-pipe failure. The new run must confirm whether it resolves the install issue. It still does not connect to the E05 or trigger a firmware update.
