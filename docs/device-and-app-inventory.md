@@ -1,0 +1,41 @@
+# Device and app inventory
+
+## Badge
+
+| Property | Value | Provenance / qualification |
+|---|---|---|
+| Advertising name | `E05` | User-supplied BLE scan |
+| BLE address | `46:80:00:03:45:71` | User-supplied BLE scan |
+| RSSI | approximately -74 dBm | User-supplied BLE scan; measurement is environment-dependent |
+| Advertising interval | approximately 99 ms | User-supplied BLE scan |
+| Advertised firmware | `V11.1.0.9_260713` | User-supplied device information |
+| Manufacturer | QiXiang | User-supplied device information |
+| Generic model | `hid_mouse` | Generic Device Information value; not necessarily vendor model |
+| Generic serial | `000000` | Generic Device Information value; likely placeholder, not proven unique serial |
+| Proprietary service | `C2E6FD00-E966-1000-8000-BEF9C223DF6A` | User-supplied BLE inspection |
+| Characteristic response | `9E 3B F2 49 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00` | User-supplied BLE inspection; characteristic UUID should be recorded alongside in future evidence |
+
+## ZRun application
+
+| Property | Value |
+|---|---|
+| Installed version | `2.9.9` |
+| Installed build identifier | `2026112114` |
+| Available APK version | `2.9.9` |
+| Available APK build identifier | `2026112019` |
+| Available APK path at analysis time | `/mnt/data/com.zijun.zrun_2.9.9.apk` |
+| Available APK size | approximately 346 MiB |
+
+The installed app and analyzed APK are different builds. Results derived from the APK apply to build `2026112019` unless independently confirmed against the installed build.
+
+## APK analysis environment
+
+- Six DEX files were extracted to `/tmp/zrun_dex/classes.dex` through `classes6.dex`.
+- Java was available.
+- JADX, apktool, baksmali, dexdump, d8, smali, androguard, and lief were not installed in the analysis environment at the time.
+- An attempt to install androguard failed because the analysis environment could not resolve external package hosts.
+- Relevant DEX strings and class names were recovered with local string inspection. Full annotation/method mapping remains a work item.
+
+## Firmware artifact status
+
+No firmware binary has been downloaded or verified. The available APK did not contain an identified E05 firmware image.
