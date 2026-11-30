@@ -85,7 +85,8 @@ jobs:
             echo "KVM is available; enabling hardware acceleration."
           else
             ACCEL_ARGS=(-accel off)
-            echo "KVM is unavailable; using software emulation."
+            export ANDROID_I_WANT_MY_TCG=yes
+            echo "KVM is unavailable; explicitly enabling QEMU TCG software emulation."
           fi
 
           echo "Starting emulator..."
