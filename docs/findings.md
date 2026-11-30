@@ -235,3 +235,17 @@ The parser then extracts protocol/version and device fields and populates `BindR
 The OTA HTTP helper `com.zijun.zrun.ui.upgrade.a$e.j` adds the request header `Content-type: application/json` and passes a JSON object to the request builder. The inspected request body contains the four keys `model`, `type`, `version`, and `appversion`; this method does not add a separate API token or authorization header. This does not rule out global OkHttp interceptors, which are a separate layer.
 
 The URL construction in this APK still concatenates the base `https://www.zgntec.com/hy-cloud/app/` with `/upgrade`, creating `/hy-cloud/app//upgrade`. Direct requests to that path have been rejected by the server as an illegal request; the normalized single-slash path returned 404. The provided APK's OTA check is therefore not yet demonstrated to be a working route against the current server.
+
+
+### Protocol version explains OTA serial numbers — instruction-level trace
+
+The DEX method `ReceiveCommandParse.getPactValue(String)` is confirmed to:
+1. Return 0 for an empty string.
+2. Remove literal dots with `replaceAll("\\.", "")`.
+3. Parse the remaining digits with `Integer.valueOf(...).intValue()`.
+
+For example, `7.8.0` becomes integer `780`. In `bindResponseParse(byte[])`, the parser obtains this numeric pact-version value, reads a byte from the response at offset 15 (unsigned), and uses that value in the version-dependent serial calculation before calling `BindResponse.setSerialNumber(int)`.
+
+This explains why the bundled `qxOtaConfig.json` serial keys are in the 780/783/790 range: they are consistent with protocol-version encodings such as `7.8.0`, `7.8.3`, and `7.9.0`. This is a strong structural explanation, not proof that the E05 uses one of those exact pact versions. The exact E05 serial still requires its actual proprietary bind-response payload.
+
+The user's previously supplied `C2E6FD03` value is 20 bytes; `bindResponseParse` rejects inputs shorter than 23 bytes. It is not a valid complete payload for extracting the OTA serial.
