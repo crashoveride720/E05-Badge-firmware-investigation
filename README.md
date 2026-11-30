@@ -17,6 +17,8 @@ A documented, evidence-led investigation to identify and obtain the firmware ima
 
 The exact ZRun 2.9.9 APK used for static analysis and Android emulator Run #10 is preserved as a [repository release download](https://github.com/crashoveride720/E05-Badge-firmware-investigation/releases/download/zrun-2.9.9-baseline/com.zijun.zrun_2.9.9.apk). SHA-256: `294d88470b554d5351297777fbfde3112d160c93578d4e3ae3fed39d6f06ccf1`. Test identity and provenance are recorded in [`evidence/README.md`](evidence/README.md).
 
+The APK contains the ZRun Android app, six DEX code files, native audio/video and other libraries, Baidu map/navigation resources, speech/media assets, configuration files, and OTA client code. The completed 7,331-entry inventory found no identified standalone E05 firmware package (`.ufw`, `.fw`, or firmware `.bin`). The APK is the update client, not the badge firmware. See [the APK contents and inventory explanation](evidence/README.md#what-the-apk-contains).
+
 ## Repository layout
 
 - `docs/device-and-app-inventory.md` — device, app, and source inventory.
