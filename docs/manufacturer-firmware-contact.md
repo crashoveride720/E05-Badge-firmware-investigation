@@ -34,3 +34,20 @@ Do not accept an E01, E87, N88, or other model image as an E05 image without exp
 ## Status
 
 This contact is a verified manufacturer lead. No message has been sent, no response has been received, and no firmware binary has been obtained through this route.
+
+
+## Additional manufacturer declaration located 2026-11-30
+
+A newly indexed EU Declaration of Conformity dated **2026-11-28** identifies the product family as electronic badge models `E05, E05S, E05PRO, E05A, E05B`, names **Shenzhen LeYou Zhichuang Technology Co., Ltd.** as manufacturer, and names **Oversea Walkers** as the authorised representative at:
+
+229 Rue Saint-Honoré, Paris, France 75001.
+
+Source: https://pdfhost.io/es-ES/v/JE38LJP6qA_E05
+
+The representative's public contact page lists:
+- `ip@overseawalker.com`
+- `janicemoretip@163.com`
+
+Source: https://overseawalkers.com/index.php/contact/
+
+This adds a second legitimate contact route: the authorised representative named in the manufacturer's declaration. It does not establish that the representative hosts firmware or has a firmware binary. No firmware URL was found in the declaration or contact page.
