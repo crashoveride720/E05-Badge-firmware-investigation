@@ -13,6 +13,10 @@ A documented, evidence-led investigation to identify and obtain the firmware ima
 - The app's actual E05 model/adaptation value is still unresolved. The manual test's `model=E05` is provisional.
 - The user's test of the double-slash route received an explicit illegal-request response. No firmware URL has been returned.
 
+## Tested ZRun APK
+
+The exact ZRun 2.9.9 APK used for static analysis and Android emulator Run #10 is preserved as a [repository release download](https://github.com/crashoveride720/E05-Badge-firmware-investigation/releases/download/zrun-2.9.9-baseline/com.zijun.zrun_2.9.9.apk). SHA-256: `294d88470b554d5351297777fbfde3112d160c93578d4e3ae3fed39d6f06ccf1`. Test identity and provenance are recorded in [`evidence/README.md`](evidence/README.md).
+
 ## Repository layout
 
 - `docs/device-and-app-inventory.md` — device, app, and source inventory.
