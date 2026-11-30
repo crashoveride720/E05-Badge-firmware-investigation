@@ -420,3 +420,19 @@ Conclusion: this execution container currently cannot install or launch an Andro
 Next viable execution environment must be a Linux VM/host with internet access and hardware virtualization (KVM) or a hosted Android device/emulator service. Install Android command-line tools, platform-tools, an emulator image matching the phone's Android API level, and use `adb install -r` to install this exact APK. The app's BLE-dependent E05 screens may require a physical Android device with BLE; an emulator can test app startup, navigation, OTA HTTP request construction, response handling, and TLS behavior only if its networking/security environment permits. Do not connect or flash firmware during these tests.
 
 The immediate test target is to instrument the OTA check request/response and identify the exact branch that displays `Already the latest version`. A runtime emulator alone does not provide the badge's proprietary bind response or real device serial; those values must be supplied from the app state or captured on a physical device.
+
+
+### Cloud Android test bench assessment — 2026-11-30
+
+The conversation execution container was checked for `adb`, `emulator`, `sdkmanager`, `avdmanager`, Docker, Podman, `apktool`, `jadx`, and Android SDK environment variables. None of the Android runtime/SDK/container tools are installed. Java is present. The container has no configured Android SDK.
+
+The exact retained APK remains present at `/mnt/data/com.zijun.zrun_2.9.9.apk` in the analysis session and was re-hashed:
+- Size: 345.77 MiB
+- SHA-256: `294d88470b554d5351297777fbfde3112d160c93578d4e3ae3fed39d6f06ccf1`
+- DEX inventory: `classes.dex` through `classes6.dex`
+
+A cloud runner route was assessed: GitHub Actions Linux hosted runners can be used to provision an Android SDK/emulator workflow. However, the exact APK must be made available to the runner. The GitHub connector available in this session can create/update repository text files and inspect workflow runs/artifacts, but exposes no release-asset upload or workflow-dispatch action. The APK is not committed to the repository due to its size, and the current conversation container has no direct network access for pushing the binary to an external upload endpoint.
+
+Public web lookup found a third-party page listing ZRun 2.9.9 dated 2026-11-29 with a listed package size of 319.58 MB, but its Android download link is struck through / unavailable in the page content. This is not a verified direct binary source and cannot be substituted for the user's exact APK. The supplied APK size differs from that listing, so do not assume they are byte-identical.
+
+**Conclusion:** A GitHub Actions emulator is a viable cloud runtime architecture, but no Android emulator has yet been provisioned or APK installed. The remaining blocker is securely transferring the exact 345.77 MiB APK to the cloud runner (or locating a direct public URL whose downloaded file SHA-256 matches the recorded hash). Do not claim the cloud runtime is running. Do not ask the user to create a local VM.
