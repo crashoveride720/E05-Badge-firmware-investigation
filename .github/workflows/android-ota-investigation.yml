@@ -1,0 +1,85 @@
+name: E05 Android OTA investigation
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: "HTTPS URL to the exact ZRun 2.9.9 APK (build 2026112019)"
+        required: true
+        type: string
+      expected_sha256:
+        description: "Expected APK SHA-256"
+        required: true
+        default: "294d88470b554d5351297777fbfde3112d160c93578d4e3ae3fed39d6f06ccf1"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  android-emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout investigation repository
+        uses: actions/checkout@v4
+
+      - name: Install Android SDK and emulator
+        uses: android-actions/setup-android@v3
+
+      - name: Install emulator system image
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "emulator" "system-images;android-35;google_apis;x86_64"
+          yes | sdkmanager --licenses
+
+      - name: Download and verify exact APK
+        env:
+          APK_URL: ${{ inputs.apk_url }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          curl --fail --location --retry 3 --output artifacts/zrun.apk "$APK_URL"
+          echo "$EXPECTED_SHA256  artifacts/zrun.apk" | sha256sum --check -
+          stat --printf='APK bytes: %s\n' artifacts/zrun.apk
+          sha256sum artifacts/zrun.apk
+
+      - name: Create and boot Android emulator
+        run: |
+          set -euo pipefail
+          echo "no" | avdmanager create avd --force -n e05-test -k "system-images;android-35;google_apis;x86_64" --device "pixel_6"
+          nohup emulator -avd e05-test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -accel off > emulator.log 2>&1 &
+          adb wait-for-device
+          for i in $(seq 1 90); do
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then break; fi
+            sleep 5
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1"
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+
+      - name: Install exact ZRun APK
+        run: |
+          set -euo pipefail
+          adb install artifacts/zrun.apk
+          adb shell dumpsys package com.zijun.zrun | grep -E 'versionName|versionCode|firstInstallTime|lastUpdateTime' || true
+
+      - name: Capture static app and runtime environment facts
+        run: |
+          set -euo pipefail
+          adb shell pm path com.zijun.zrun
+          adb shell dumpsys package com.zijun.zrun > artifacts/package-dump.txt
+          adb shell dumpsys activity activities > artifacts/activities.txt
+          adb logcat -d -v threadtime > artifacts/logcat-after-install.txt
+          adb shell getprop > artifacts/android-properties.txt
+          cp emulator.log artifacts/emulator.log
+
+      - name: Upload investigation artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e05-android-emulator-results
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
