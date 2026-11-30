@@ -184,3 +184,22 @@ The method's `model` value is supplied through another helper and is not proven 
 ### Old-device / serial mapping check
 
 The upgrade ViewModel's `Y0` method reads `device_serial_num` and `device_firmware_version`, splits the version, and compares the result against a list loaded into the app. This appears to be a legacy-device classification path. It is not yet evidence that the bundled `qxOtaConfig.json` entries apply to E05; that relationship remains unverified.
+
+
+### OTA resolver behavior — further trace
+
+The obfuscated class `Lql/s0;` is the app's `OtaConfigResolver` (confirmed by its log tags and source metadata):
+
+- Its online-fetch coroutine requests `https://share-1304639232.cos.ap-shanghai.myqcloud.com/appconfig/qxOtaConfig.json`.
+- On online-fetch failure it logs that it falls back to the bundled `assets/qxOtaConfig.json`.
+- The asset fallback opens `qxOtaConfig.json` and deserializes it as a list of `OTAConfigModelItem`.
+- Its remapping method takes an integer serial and firmware-version string, scans the mapping entries, and logs a hit as `serial 重映射命中：old + version → new`.
+- The OTA preflight calls this resolver before assembling the `model` JSON field. Thus the outgoing model is based on the app's stored serial and firmware version / resolver mapping, not the BLE advertised name alone.
+
+### APK payload inventory check
+
+The supplied 2.9.9 APK (SHA-256 `294d88470b554d5351297777fbfde3112d160c93578d4e3ae3fed39d6f06ccf1`) contains no firmware package with a `.ufw`, `.fw`, or firmware-like `.bin` extension. Its large embedded files are application libraries, maps, fonts, and speech assets. No E05 firmware image is bundled in this APK.
+
+### Remaining acquisition blocker
+
+The app's OTA check requires the stored integer `device_serial_num` and the device firmware version. The APK code reads that preference but the inspected call sites do not establish how the E05-specific value is initially populated. The OTA API endpoint tests so far have produced 404 (single slash) or an explicit illegal-request response (double slash); none returned an OTA record or `download_address`. No firmware has been downloaded.
