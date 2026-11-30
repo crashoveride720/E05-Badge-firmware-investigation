@@ -320,3 +320,42 @@ This is a better acquisition route than relying on legacy `adb backup`. The next
 - HTTP status/body and request metadata around the OTA check.
 
 Do not select `clearAllLogFiles`. Preserve any exported original archive unchanged and record its SHA-256 before analysis. No app logs or firmware binary have yet been extracted in this session.
+
+
+### APK teardown follow-up: Log Settings route, manifest reachability, and export semantics
+
+The retained APK was re-hashed in the analysis session; it matches the recorded SHA-256 exactly:
+`294d88470b554d5351297777fbfde3112d160c93578d4e3ae3fed39d6f06ccf1`.
+
+Inspected all six DEX files and the packaged `assets/therouter/routeMap.json`. The route map registers:
+- `/app/LogSettingActivity` → `com.zijun.zrun.ui.mine.log.LogSettingActivity`
+- `/app/UpgradeActivity` → `com.zijun.zrun.ui.upgrade.UpgradeActivity`
+
+The binary Android manifest declares both activities. Neither declaration contains an `android:exported` attribute and neither has an intent filter in the manifest. Their effective exported state is therefore false. The Log Settings screen is not a public Android entry point. The route-map registration alone does not prove that a normal user can reach it from the three visible tabs.
+
+A DEX cross-reference scan found no call from another application class into `LogSettingActivity`; references outside the class are its generated callbacks/lambdas and the route-map registration. The user's screenshots are consistent with the absence of a visible Log Settings entry. The previous instruction to find Log Settings in the app's menus is withdrawn.
+
+The Log Settings activity itself has these code-level behaviors:
+- It creates a RecyclerView log-file list and a log-file adapter.
+- It reads/writes preference `log_to_file_enabled`.
+- Its switch callback enables/disables a `fileLogTree` and logs “日志已关闭” when disabled.
+- It has a separate `test_mode` preference.
+- A single-file share path creates a FileProvider URI and launches Android's `ACTION_SEND` chooser with MIME `*/*`.
+- A separate asynchronous export path invokes `WeChatHelper.exportLogs` and reports `导出 SDK 日志异常` on failure. This is specifically described as SDK-log export in the app's own error string; do not assume it exports the ZRun app's OTA/bind log files.
+- A clear-all-log-files operation exists. Do not invoke it.
+
+Manifest analysis confirms LogSettingActivity is non-exported. A normal ADB shell process (uid 2000) generally cannot start non-exported activities; do not recommend `adb shell am start -n ...LogSettingActivity` as a guaranteed method. Root or an in-app navigation call would be required. No root access is assumed.
+
+### Firmware Upgrade screen is the visible, supported entry point
+
+The user's Settings screenshot visibly exposes **Firmware Upgrade**. The APK route map registers `/app/UpgradeActivity`, and the manifest declares `com.zijun.zrun.ui.upgrade.UpgradeActivity`. Its initialization reads:
+- MMKV `device_mac`
+- MMKV `device_firmware_version`
+
+It then obtains the upgrade ViewModel and initializes the OTA state. It also reads optional intent extras `auto_upgrade_url`, `auto_ota_type`, and `auto_continue_rescue`. The default OTA type string used in this activity is `OTA`.
+
+This confirms that the visible Firmware Upgrade row is the appropriate user-facing entry point to exercise the OTA check. It does not prove that a firmware download is currently available or that the backend will return a usable URL. If the user opens Firmware Upgrade and initiates a check, preserve the screen/result and app logs; do not proceed to a firmware write/flash operation.
+
+### Package inventory recheck
+
+The APK archive was enumerated for OTA/firmware-like filenames. It contains `assets/qxOtaConfig.json`, `libjl_ota_auth.so`, and other vendor libraries, but no `.ufw`, `.fw`, or firmware image file. The bundled OTA JSON is a serial-remapping configuration, not the firmware binary.
