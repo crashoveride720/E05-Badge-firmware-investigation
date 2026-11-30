@@ -7,10 +7,11 @@ A documented, evidence-led investigation to identify and obtain the firmware ima
 ## Current status
 
 - Firmware image: **not yet obtained**.
-- The vendor hosts resolve from the user's Mac and respond to HTTP requests.
-- Several manually reconstructed requests to the suspected upgrade route were rejected.
-- The APK contains OTA-related code and a firmware-download response field named `download_address`.
-- The exact server request contract and E05 model/adaptation identifier remain unresolved.
+- The supplied ZRun 2.9.9 APK has been bytecode-traced far enough to confirm the OTA check uses POST with a JSON body.
+- The APK concatenates `https://www.zgntec.com/hy-cloud/app/` with `/upgrade`, producing the double-slash path `/hy-cloud/app//upgrade`.
+- The JSON keys are `model`, `type`, `version`, and `appversion`; `type` is `OTA` and this APK sends `appversion` as `2.9.9`.
+- The app's actual E05 model/adaptation value is still unresolved. The manual test's `model=E05` is provisional.
+- The user's test of the double-slash route received an explicit illegal-request response. No firmware URL has been returned.
 
 ## Repository layout
 
@@ -34,13 +35,7 @@ A documented, evidence-led investigation to identify and obtain the firmware ima
 
 ## Next priority
 
-Inspect the available ZRun APK bytecode around:
-- the OTA request builder and URL normalization;
-- the request payload serialization;
-- model/adaptation resolution;
-- the response model that maps the firmware URL.
-
-Then reproduce that exact request and preserve the raw response. If the response supplies `download_address`, download the file and record its SHA-256, size, and file identification.
+Trace the E05-specific model/adaptation resolution and runtime network interceptors/configuration. Then reproduce the APK's exact request with the resolved values and preserve the raw response. If the response supplies `download_address` or `downloadUrl`, retrieve the binary and record its SHA-256, size, and file identification.
 
 ## Device summary
 
