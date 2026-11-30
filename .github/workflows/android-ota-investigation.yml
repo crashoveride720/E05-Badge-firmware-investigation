@@ -132,15 +132,46 @@ jobs:
           adb install artifacts/zrun.apk
           adb shell dumpsys package com.zijun.zrun | grep -E 'versionName|versionCode|firstInstallTime|lastUpdateTime' || true
 
-      - name: Capture static app and runtime environment facts
+      - name: Launch ZRun and capture runtime behavior
         run: |
           set -euo pipefail
-          adb shell pm path com.zijun.zrun
+          adb logcat -c
+          echo "Launching the installed ZRun application..."
+          adb shell monkey -p com.zijun.zrun -c android.intent.category.LAUNCHER 1
+          sleep 45
+
+          # Capture the app's initial state without initiating an OTA update.
+          adb shell dumpsys activity activities > artifacts/activities-after-launch.txt
+          adb shell dumpsys window windows > artifacts/windows-after-launch.txt
+          adb shell screencap -p /sdcard/zrun-launch.png
+          adb pull /sdcard/zrun-launch.png artifacts/zrun-launch.png
+
+          # UI hierarchy is useful even when the screen is not interactive.
+          adb shell uiautomator dump /sdcard/zrun-ui.xml >/dev/null 2>&1 || true
+          adb pull /sdcard/zrun-ui.xml artifacts/zrun-ui.xml || true
+
           adb shell dumpsys package com.zijun.zrun > artifacts/package-dump.txt
-          adb shell dumpsys activity activities > artifacts/activities.txt
-          adb logcat -d -v threadtime > artifacts/logcat-after-install.txt
+          adb shell pm path com.zijun.zrun > artifacts/package-path.txt
           adb shell getprop > artifacts/android-properties.txt
+          adb logcat -d -v threadtime > artifacts/logcat-after-launch.txt
+
+          # Record whether app-private extraction is permitted; do not alter app data.
+          if adb shell run-as com.zijun.zrun id > artifacts/run-as-check.txt 2>&1; then
+            echo "run-as is available for this package." >> artifacts/run-as-check.txt
+          else
+            echo "run-as is unavailable; package is not debuggable." >> artifacts/run-as-check.txt
+          fi
+
           cp emulator.log artifacts/emulator.log
+
+      - name: Inventory accessible OTA-related files
+        if: always()
+        run: |
+          set +e
+          adb shell 'find /sdcard/Android/data/com.zijun.zrun -type f 2>/dev/null' > artifacts/external-app-files.txt
+          adb shell 'find /sdcard/Download -maxdepth 2 -type f 2>/dev/null' > artifacts/download-files.txt
+          grep -Ei '\\.ufw$|\\.fw$|firmware|upgrade' artifacts/external-app-files.txt artifacts/download-files.txt > artifacts/ota-file-candidates.txt
+          test -f artifacts/ota-file-candidates.txt || touch artifacts/ota-file-candidates.txt
 
       - name: Upload investigation artifacts
         if: always()
