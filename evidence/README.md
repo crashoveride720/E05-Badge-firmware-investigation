@@ -4,7 +4,7 @@
 
 | Artifact | Location / identifier | Notes |
 |---|---|---|
-| ZRun APK | User-uploaded `com.zijun.zrun_2.9.9.apk`; mounted at `/mnt/data/com.zijun.zrun_2.9.9.apk` | Version 2.9.9, build 2026112019, approx. 346 MiB. SHA-256: `294d88470b554d5351297777fbfde3112d160c93578d4e3ae3fed39d6f06ccf1`. Binary intentionally not committed to ordinary Git history. |
+| ZRun APK | [Download from the repository's `zrun-2.9.9-baseline` release](https://github.com/crashoveride720/E05-Badge-firmware-investigation/releases/download/zrun-2.9.9-baseline/com.zijun.zrun_2.9.9.apk) | Exact tested binary `com.zijun.zrun_2.9.9.apk`; version 2.9.9, versionCode 2026112019, 362,567,428 bytes (345.77 MiB). SHA-256: `294d88470b554d5351297777fbfde3112d160c93578d4e3ae3fed39d6f06ccf1`. GitHub release asset ID `814473076`; GitHub reports the same SHA-256 digest. Installed successfully in Android emulator Run #10 and launched to the first-run consent screen. This is the APK under continued investigation. |
 | Extracted DEX | Re-extracted during this pass to `/tmp/e05apk/classes.dex` through `classes6.dex` | Temporary analysis workspace; not included in this repository. |
 | APK assets | `assets/qxOtaConfig.json`, `assets/supplierconfig.json` | Extracted and inspected; contents summarized below. |
 | Online OTA config | `https://share-1304639232.cos.ap-shanghai.myqcloud.com/appconfig/qxOtaConfig.json` | User retrieved via curl on 2026-11-30. HTTP 200, JSON, 491 bytes; ETag `b9442a960ea138ff3dc56fbc9546cf32`; Last-Modified 2024-09-25 11:57:36 GMT. The raw file is on the user's Mac and has not been committed here. |
@@ -40,6 +40,12 @@ The online file matches the bundled three entries and adds `780 → 798` (mode 1
 ## Other APK asset
 
 `assets/supplierconfig.json` contains supplier app-ID configuration for vivo, Xiaomi, Huawei, and Oppo; Huawei has app ID `103256863`, while the other shown entries are empty. This is not currently tied to the E05 firmware lookup.
+
+## APK provenance and test status
+
+The binary is attached to this repository as a GitHub Release asset rather than checked into the Git tree. Its 362,567,428-byte size exceeds GitHub's 100 MB ordinary Git file limit. The release asset is the canonical downloadable copy; the SHA-256 above is the identity check before any future test. The same digest was independently recomputed from the retained local APK and matches GitHub's release-asset digest.
+
+Run #10 verified installation of this exact APK (`com.zijun.zrun`, versionName `2.9.9`, versionCode `2026112019`) and launch to the initial welcome/consent screen. It did not complete consent, connect to an E05, run an OTA check, or download firmware. See [findings](../docs/findings.md#github-actions-android-emulator-run-10--installation-and-startup-capture--2026-11-30) for the full test boundary.
 
 ## Evidence handling
 
