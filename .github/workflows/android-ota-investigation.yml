@@ -132,8 +132,40 @@ jobs:
       - name: Install exact ZRun APK
         run: |
           set -euo pipefail
-          adb install artifacts/zrun.apk
-          adb shell dumpsys package com.zijun.zrun | grep -E 'versionName|versionCode|firstInstallTime|lastUpdateTime' || true
+          mkdir -p artifacts/install-diagnostics
+          echo "Checking package manager and emulator storage before install..."
+          adb shell service check package | tee artifacts/install-diagnostics/package-service-before.txt
+          adb shell df -h /data | tee artifacts/install-diagnostics/data-space-before.txt
+          adb shell getprop ro.build.version.release | tee artifacts/install-diagnostics/android-version.txt
+
+          # This APK is approximately 346 MiB. Allow PackageManager to settle
+          # after the slow QEMU/TCG first boot, then use a non-streamed install.
+          sleep 45
+          adb shell service check package | tee artifacts/install-diagnostics/package-service-after-wait.txt
+          if ! adb install --no-streaming -r artifacts/zrun.apk 2>&1 | tee artifacts/install-diagnostics/install-attempt-1.txt; then
+            echo "Install attempt 1 failed; collecting diagnostics before recovery."
+            adb shell dumpsys activity services > artifacts/install-diagnostics/services-after-failure.txt || true
+            adb shell dumpsys package > artifacts/install-diagnostics/package-manager-after-failure.txt || true
+            adb shell df -h > artifacts/install-diagnostics/df-after-failure.txt || true
+            adb logcat -d -b all -v threadtime > artifacts/install-diagnostics/logcat-after-failure.txt || true
+            cp emulator.log artifacts/install-diagnostics/emulator-after-failure.log || true
+
+            echo "Rebooting Android framework before second install attempt..."
+            adb reboot
+            adb wait-for-device
+            BOOTED=0
+            for i in $(seq 1 120); do
+              if [ "$(timeout 15 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r' || true)" = "1" ]; then
+                BOOTED=1
+                break
+              fi
+              sleep 5
+            done
+            test "$BOOTED" -eq 1
+            sleep 30
+            adb install --no-streaming -r artifacts/zrun.apk 2>&1 | tee artifacts/install-diagnostics/install-attempt-2.txt
+          fi
+          adb shell dumpsys package com.zijun.zrun | grep -E 'versionName|versionCode|firstInstallTime|lastUpdateTime' | tee artifacts/install-diagnostics/installed-package.txt
 
       - name: Launch ZRun and capture runtime behavior
         run: |
