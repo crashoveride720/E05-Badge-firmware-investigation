@@ -41,6 +41,24 @@ The online file matches the bundled three entries and adds `780 → 798` (mode 1
 
 `assets/supplierconfig.json` contains supplier app-ID configuration for vivo, Xiaomi, Huawei, and Oppo; Huawei has app ID `103256863`, while the other shown entries are empty. This is not currently tied to the E05 firmware lookup.
 
+## What the APK contains
+
+The APK is the **Android application package for ZRun**, not a firmware image for the E05 badge. The package inventory was performed against the exact retained APK and independently re-enumerated from the Run #10 workflow artifact.
+
+The archive contains 7,331 ZIP entries with 404,074,271 bytes of uncompressed entry data. Its size is largely explained by bundled application code and supporting libraries/assets, including:
+
+- **Android application code:** six DEX bytecode files (`classes.dex` through `classes6.dex`) containing the app's Java/Kotlin-side implementation.
+- **Native libraries:** compiled native components for video/audio processing and other app functions, including libraries associated with SparkChain and JieLi OTA support.
+- **Maps and navigation resources:** substantial Baidu navigation/map components and associated map data/resources.
+- **Speech and media assets:** fonts, speech assets, audio/video-related resources, and other user-interface/application resources.
+- **Configuration files:** including `assets/qxOtaConfig.json` (serial-transition configuration) and `assets/supplierconfig.json` (supplier/app-ID configuration).
+- **OTA implementation code:** classes and strings associated with OTA checking and transfer, including `BleUpgradeChannel`, `OtaConfigResolver`, `OTACheckManager`, `UpgradeViewModel`, and OTA command identifiers. These are application-side mechanisms; their presence does not mean the badge firmware itself is bundled.
+
+### What the APK does not contain, based on the completed inventory
+
+No archive entry was identified as a standalone firmware package using expected names/extensions such as `.ufw`, `.fw`, or a firmware-image `.bin`. The known `qxOtaConfig.json` file is a small configuration file, not firmware. Likewise, `libjl_ota_auth.so` is a native shared library, not a standalone firmware image.
+
+**Conclusion:** the APK contains the ZRun app, its code, native dependencies, maps/media/resources, configuration, and OTA client implementation. The completed filename/extension inventory did not identify an E05 firmware image inside it. This does not mathematically rule out opaque firmware bytes embedded inside an unrelated binary/resource blob, but no such embedded payload has been identified. The APK is therefore evidence of the software used to communicate with and request updates for the badge—not a copy of the badge's firmware.
 ## APK provenance and test status
 
 The binary is attached to this repository as a GitHub Release asset rather than checked into the Git tree. Its 362,567,428-byte size exceeds GitHub's 100 MB ordinary Git file limit. The release asset is the canonical downloadable copy; the SHA-256 above is the identity check before any future test. The same digest was independently recomputed from the retained local APK and matches GitHub's release-asset digest.
