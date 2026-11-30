@@ -295,3 +295,28 @@ adb backup -f zrun.ab -noapk com.zijun.zrun
 ```
 
 If the phone's Android build still permits legacy ADB backup, the resulting archive can contain the app's MMKV preferences and private files. That could provide the already-stored `device_serial_num`, firmware/UI versions, and bind logs without a new BLE session. It could also provide the downloaded `.ufw` after a successful app download. This route is **not yet tested** on the user's Samsung device / Android version.
+
+
+### New lead: built-in ZRun log export screen — APK static evidence
+
+A fresh inspection of the retained APK (SHA-256 verified against the evidence inventory) found:
+
+- Route: `/app/LogSettingActivity`
+- Class: `com.zijun.zrun.ui.mine.log.LogSettingActivity`
+- DEX: `classes5.dex`
+- Kotlin metadata: `LogSettingActivity.kt`
+
+Generated coroutine/lambda class names within this activity identify operations named:
+- `loadLogFiles`
+- `shareAllLogFiles`
+- `clearAllLogFiles`
+- `createNewLogFileOnEnable`
+
+Related strings include `logPath`, `logFileCount=`, `logSwitch:`, and `logs/`. This is direct static evidence that the app has a log-settings activity with a share-all-log-files operation and log-file management. It does not yet prove the exact UI labels, export archive format, or which log categories are included.
+
+This is a better acquisition route than relying on legacy `adb backup`. The next practical step is to use the installed ZRun app's own log settings/share function and inspect the exported files for:
+- the bind-confirmation log containing the parsed proprietary serial;
+- the OTA check log containing the returned firmware download URL;
+- HTTP status/body and request metadata around the OTA check.
+
+Do not select `clearAllLogFiles`. Preserve any exported original archive unchanged and record its SHA-256 before analysis. No app logs or firmware binary have yet been extracted in this session.
