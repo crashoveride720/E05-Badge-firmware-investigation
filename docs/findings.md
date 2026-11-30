@@ -38,6 +38,36 @@ The OTA check implementation was traced in `classes5.dex`:
 
 This bytecode trace confirms the request method, JSON content type, payload key names, app-version literal, and double-slash URL construction. It does **not** establish the E05-specific `model` value, all runtime headers, or the server's successful response schema.
 
+### OTA configuration file — online copy retrieved
+
+The APK contains an online configuration URL:
+
+`https://share-1304639232.cos.ap-shanghai.myqcloud.com/appconfig/qxOtaConfig.json`
+
+The app attempts to fetch this online configuration and falls back to its bundled `assets/qxOtaConfig.json` when online retrieval fails.
+
+On 2026-11-30, the user successfully retrieved the online file from their Mac using curl:
+
+- HTTP status: `200 OK`.
+- Content-Type: `application/json`.
+- Content-Length: `491` bytes.
+- Server: `tencent-cos`.
+- Last-Modified: `Wed, 25 Sep 2024 11:57:36 GMT`.
+- ETag: `b9442a960ea138ff3dc56fbc9546cf32`.
+
+The returned JSON contains four serial transitions:
+
+| cur_serial | new_serial | update_mode | version |
+|---|---|---|---|
+| 783 | 795 | 1 | 1.7.1 |
+| 790 | 796 | 1 | 2.5.0 |
+| 790 | 797 | 1 | 2.5.1 |
+| 780 | 798 | 1 | 1.1.3 |
+
+The online file matches the three mappings previously extracted from the APK asset and adds one mapping: `780 → 798`, update mode `1`, version `1.1.3`.
+
+**Interpretation boundary:** these are serial transition records. They do not identify an E05 mapping, do not establish that `780`, `783`, or `790` is the E05's current serial, and do not by themselves provide the adaptation number needed by the OTA flow. The online file's Last-Modified date is in 2024, so it is not evidence of a recently refreshed model catalog.
+
 ### OTA and updater families
 
 The APK contains OTA-related classes/strings including:
@@ -84,7 +114,7 @@ The APK trace now confirms that POST JSON to the double-slash path is the app's 
 ## Unresolved questions
 
 1. What exact value does `model` contain for the E05? The BLE advertising name `E05` and generic model `hid_mouse` are not proof of the server model code.
-2. What is the E05 adaptation number, and how does the app resolve it before OTA check?
+2. What is the E05 adaptation number, and how does the app resolve it before OTA check? The online Qix config file has only the four serial transitions listed above and does not identify an E05 mapping.
 3. Are authentication, app/device headers, signatures, or additional fields required at runtime?
 4. Does the server expect a different host, route version, or app-side configuration for this model?
 5. Does the response expose `download_address` / `downloadUrl` for the E05 OTA type?
