@@ -368,3 +368,15 @@ The string `uploadLogFile` is not a ZRun OTA-log uploader. Its method owner is `
 The hidden Log Settings activity does have app log-file list/share functionality, but its all-log export coroutine calls `WeChatHelper.exportLogs` and labels failures as SDK-log export (`导出 SDK 日志异常`). This means the bulk export path is not yet proven to include ZRun's own OTA/bind log tree. The activity's single-file sharing code uses FileProvider and could be useful if its file list contains the app's fileLogTree output, but its reachability is unresolved because the activity is non-exported and has no visible navigation reference.
 
 The prior statement that the app's uploadLogFile routine was a promising way to retrieve the OTA URL is withdrawn.
+
+
+### Live E05 updater screen confirmed — user screenshot, 2026-11-30
+
+The user opened Settings → Firmware Upgrade in the installed ZRun app and supplied a screenshot of the live screen. It displays:
+- Current version: `11.1.0.9`
+- MAC address: `46:80:00:03:45:71`
+- Action button: `Check for new versions`
+
+The MAC exactly matches the badge address recorded above. This confirms the visible Firmware Upgrade activity is bound to the expected E05 device and has loaded its current firmware version. The screen is idle before the OTA check; no server response or download URL has yet been observed.
+
+Next controlled step: user taps **Check for new versions** only, then captures the resulting screen. This is an OTA version check, not approval to install. Do not proceed with any installation or BLE firmware-write operation. Capture any displayed response/error exactly.
