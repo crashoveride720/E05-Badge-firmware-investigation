@@ -359,3 +359,12 @@ This confirms that the visible Firmware Upgrade row is the appropriate user-faci
 ### Package inventory recheck
 
 The APK archive was enumerated for OTA/firmware-like filenames. It contains `assets/qxOtaConfig.json`, `libjl_ota_auth.so`, and other vendor libraries, but no `.ufw`, `.fw`, or firmware image file. The bundled OTA JSON is a serial-remapping configuration, not the firmware binary.
+
+
+### Correction to log-upload interpretation after cross-reference
+
+The string `uploadLogFile` is not a ZRun OTA-log uploader. Its method owner is `com.baidu.navisdk.debug.SDKDebugFileUtil` in `classes2.dex`, with signature `uploadLogFile(int, boolean, boolean, long)`. It belongs to the embedded Baidu navigation SDK. Do not use this symbol as evidence that ZRun can upload OTA logs to its server.
+
+The hidden Log Settings activity does have app log-file list/share functionality, but its all-log export coroutine calls `WeChatHelper.exportLogs` and labels failures as SDK-log export (`导出 SDK 日志异常`). This means the bulk export path is not yet proven to include ZRun's own OTA/bind log tree. The activity's single-file sharing code uses FileProvider and could be useful if its file list contains the app's fileLogTree output, but its reachability is unresolved because the activity is non-exported and has no visible navigation reference.
+
+The prior statement that the app's uploadLogFile routine was a promising way to retrieve the OTA URL is withdrawn.
