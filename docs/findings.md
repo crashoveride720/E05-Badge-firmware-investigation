@@ -260,3 +260,18 @@ ZRun's own privacy statement (updated 2026-10-14) says that for devices manufact
 The E05 FCC applicant is not the same company named in the ZRun privacy statement. This means the ZRun backend may be acting as a delivery intermediary, while the E05 manufacturer is responsible for the firmware image. The public E05 manual/FCC records located so far do not publish a firmware binary or a direct firmware download URL.
 
 This does not replace the APK/API investigation. It establishes the likely responsibility boundary and provides a manufacturer identity for escalation if the ZRun delivery route is broken.
+
+
+### Firmware download destination inside ZRun — file path traced
+
+The OTA download path is separate from the BLE flashing path:
+
+- The download coroutine `com.zijun.zrun.ui.upgrade.a$d$b.invokeSuspend` performs an HTTP GET through OkHttp and converts the response body to a `java.io.File`.
+- On download completion, `a$d.invokeSuspend` logs `升级文件下载成功：<path>` (“upgrade file download succeeded”) and passes the resulting File to `UpgradeViewModel.n1(File)`.
+- The OTA staging directory helper `Lzl/m0.d()` uses `Context.getFilesDir()`, appends the directory name `upgrade`, and creates it if missing.
+- The staging helper selects `bracelet_ota.ufw` or `bracelet_ui.ufw` inside that directory.
+- Therefore the app-private staging targets are:
+  - `/data/user/0/com.zijun.zrun/files/upgrade/bracelet_ota.ufw`
+  - `/data/user/0/com.zijun.zrun/files/upgrade/bracelet_ui.ufw`
+
+This is a static path trace from the supplied APK, not evidence that either file currently exists on the user's phone. The download coroutine calls the OTA handoff after download completion, so the app may proceed to flashing immediately. The staged file should remain the most direct extraction target if the app's own check/download flow returns an E05 firmware package. Whether `adb shell run-as com.zijun.zrun` can read it depends on the installed app's debuggable flag; that has not been verified.
