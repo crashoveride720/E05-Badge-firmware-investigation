@@ -1,6 +1,9 @@
 name: E05 Android OTA investigation
 
 on:
+  push:
+    paths:
+      - ".github/workflows/android-ota-investigation.yml"
   workflow_dispatch:
     inputs:
       apk_url:
@@ -39,8 +42,8 @@ jobs:
 
       - name: Download and verify exact APK
         env:
-          APK_URL: ${{ inputs.apk_url }}
-          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          APK_URL: ${{ inputs.apk_url || 'https://github.com/crashoveride720/E05-Badge-firmware-investigation/releases/download/zrun-2.9.9-baseline/com.zijun.zrun_2.9.9.apk' }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 || '294d88470b554d5351297777fbfde3112d160c93578d4e3ae3fed39d6f06ccf1' }}
         run: |
           set -euo pipefail
           mkdir -p artifacts
