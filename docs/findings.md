@@ -15,10 +15,32 @@ Updated: 2026-11-30
 - Proprietary service UUID: `C2E6FD00-E966-1000-8000-BEF9C223DF6A`.
 - ZRun app About screen: version `2.9.9`, build `2026112114`.
 - APK available for analysis: `com.zijun.zrun_2.9.9.apk`, build `2026112019`, approximately 346 MiB.
+- APK SHA-256: `294d88470b554d5351297777fbfde3112d160c93578d4e3ae3fed39d6f06ccf1`.
 
-### APK observations recorded during analysis
+### APK OTA request — bytecode-traced
 
-The available APK contains OTA-related classes/strings including:
+The OTA check implementation was traced in `classes5.dex`:
+
+- Coroutine/request path: `com.zijun.zrun.ui.upgrade.a$e.invokeSuspend`.
+- Request construction helper: `com.zijun.zrun.ui.upgrade.a$e.j`.
+- The request body is built through `Lma/b.C`, which serializes a JSON object.
+- The `Lma/b` request-builder subclass initializes its HTTP method to the `POST` enum value. Its request construction calls OkHttp's `Request.Builder.method(...)`.
+- The request helper sets `Content-type: application/json`.
+- The payload keys and values visible in the OTA coroutine are:
+  - `model`: value supplied by the app's device/model context; the APK trace so far does not prove that it is the literal `E05`.
+  - `type`: literal `OTA`.
+  - `version`: current device firmware version obtained from the app's device context.
+  - `appversion`: literal `2.9.9` in this APK.
+- URL construction concatenates the base string `https://www.zgntec.com/hy-cloud/app/` with `/upgrade`. The resulting request path contains the double slash: `/hy-cloud/app//upgrade`.
+- This is not a guessed URL or a manually introduced typo; the double slash is present in the APK's string concatenation path.
+- The APK's model/firmware preflight checks read `device_serial_num`, `device_ui_version`, and `device_firmware_version`. The code has an explicit failure message indicating that upgrade information cannot be fetched when the adaptation number is missing.
+- The response model contains `downloadUrl` and other upgrade metadata. A separate serializer/response model maps `download_address` as a field. The returned URL has not been obtained.
+
+This bytecode trace confirms the request method, JSON content type, payload key names, app-version literal, and double-slash URL construction. It does **not** establish the E05-specific `model` value, all runtime headers, or the server's successful response schema.
+
+### OTA and updater families
+
+The APK contains OTA-related classes/strings including:
 
 - `BleUpgradeChannel`
 - `OtaConfigResolver`
@@ -34,13 +56,13 @@ The available APK contains OTA-related classes/strings including:
 
 The APK appears to have separate OTA paths for different device families, including JieLi and an older Qix updater. OTA package references include `.ufw`. These facts do not establish which updater applies to the E05.
 
-The response model was reported to contain a firmware address field named `download_address`. The precise JSON response and server contract have not yet been captured.
+### Adaptation number and preview endpoint
 
-The APK includes a base URL string `https://www.zgntec.com/hy-cloud/app/` and a path string `/upgrade`. A previous analysis reported that the app combines these strings. The resulting double slash was tested and rejected by the server. Do not assume the literal concatenation is the final on-wire URL until the HTTP helper has been traced.
+The APK contains the file preview URL:
 
-The APK also contains the file preview URL:
 `https://admin.zgntec.com/api/v1/common/file/preview?adaptNum=`
-The server response without a parameter stated that `AdaptNum` is required. This endpoint is not established as the firmware-check endpoint.
+
+The server response without a parameter stated that `AdaptNum` is required. This endpoint is not established as the firmware-check endpoint. The APK OTA coroutine itself displays an error when adaptation information is missing, but the exact E05 adaptation-resolution chain remains to be traced.
 
 ### Vendor domain and HTTP behavior observed from the user's Mac
 
@@ -50,31 +72,32 @@ The server response without a parameter stated that `AdaptNum` is required. This
 
 ## HTTP test results
 
-See [HTTP test log](../tests/http-test-log.md). Observed responses:
+See [HTTP test log](../tests/http-test-log.md). The user's manual attempts produced:
 
 - GET single-slash route: HTTP 404.
 - GET single-slash route with four query parameters: HTTP 404.
 - POST JSON to single-slash route: HTTP 404.
 - POST JSON to double-slash route: HTTP 200 with body `非法请求：/hy-cloud/app//upgrade` (“Illegal request: /hy-cloud/app//upgrade”).
 
-An HTTP 200 with an explicit illegal-request body is a rejected request, not a successful API response.
+The APK trace now confirms that POST JSON to the double-slash path is the app's constructed request shape. The server's response still rejects it. An HTTP 200 with an explicit illegal-request body is not a successful API response.
 
 ## Unresolved questions
 
-1. What is the exact HTTP method, final URL after normalization, and body serialization used by the APK's network helper?
-2. What exact value does `model` contain for the E05? The BLE advertising name `E05` is not proof that this is the server model code.
-3. What is the role of the adaptation number in the E05 update flow? Is it a required input to the upgrade check, a preceding metadata lookup, or both?
-4. Are authentication, app/device headers, signatures, or additional fields required?
-5. Does the response schema expose `download_address` for the E05 OTA type?
+1. What exact value does `model` contain for the E05? The BLE advertising name `E05` and generic model `hid_mouse` are not proof of the server model code.
+2. What is the E05 adaptation number, and how does the app resolve it before OTA check?
+3. Are authentication, app/device headers, signatures, or additional fields required at runtime?
+4. Does the server expect a different host, route version, or app-side configuration for this model?
+5. Does the response expose `download_address` / `downloadUrl` for the E05 OTA type?
 6. Does the OTA file use `.ufw` for this device family, or another format?
 
-## Important corrections to earlier working assumptions
+## Corrections to earlier working assumptions
 
-- The single-slash route, four-field GET, four-field POST, and double-slash POST have all failed. Do not retry them unchanged.
-- The four fields `model`, `type`, `version`, and `appversion` were identified in the APK, but their presence alone does not prove a complete request.
+- The APK's OTA request is POST with JSON, not GET.
+- The APK constructs the double-slash route. The previous single-slash POST test did not reproduce the APK's URL.
+- The user's double-slash POST test used the correct route shape but received an explicit illegal-request response. Do not repeat it unchanged.
 - `E05` was used as a provisional model value in manual tests; it is not confirmed as the vendor's model/adaptation identifier.
-- The earlier claim that the APK's exact request was reproduced is too strong. The final network helper behavior and all required headers/fields have not been fully verified.
-- The newer installed build `2026112114` has not been obtained or analyzed. The project will proceed with the existing APK; obtaining another app build is not a prerequisite imposed on the user.
+- The preview endpoint's `adaptNum` requirement does not by itself prove that `adaptNum` is a field in the OTA check JSON.
+- The newer installed build `2026112114` has not been obtained or analyzed. Continue with the supplied APK; obtaining another app build is not a prerequisite imposed on the user.
 
 ## Definition of success
 
