@@ -53,17 +53,66 @@ jobs:
       - name: Create and boot Android emulator
         run: |
           set -euo pipefail
+          dump_diagnostics() {
+            echo "::group::Emulator process and ADB diagnostics"
+            pgrep -af 'emulator|qemu' || true
+            adb devices -l || true
+            echo "::endgroup::"
+            echo "::group::Emulator startup log (last 250 lines)"
+            tail -n 250 emulator.log 2>/dev/null || true
+            echo "::endgroup::"
+          }
+          trap 'status=$?; if [ "$status" -ne 0 ]; then dump_diagnostics; fi' EXIT
+
+          echo "Creating Android 15 AVD..."
           echo "no" | avdmanager create avd --force -n e05-test -k "system-images;android-35;google_apis;x86_64" --device "pixel_6"
-          nohup emulator -avd e05-test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -accel off > emulator.log 2>&1 &
-          adb wait-for-device
-          for i in $(seq 1 90); do
-            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then break; fi
+
+          echo "Checking available emulator acceleration..."
+          emulator -accel-check || true
+          if [ -e /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            ACCEL_ARGS=(-accel on)
+            echo "KVM is available; enabling hardware acceleration."
+          else
+            ACCEL_ARGS=(-accel off)
+            echo "KVM is unavailable; using software emulation."
+          fi
+
+          echo "Starting emulator..."
+          nohup emulator -avd e05-test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot "${ACCEL_ARGS[@]}" > emulator.log 2>&1 &
+          EMULATOR_PID=$!
+          echo "Emulator PID: $EMULATOR_PID"
+
+          echo "Waiting up to 180 seconds for ADB device registration..."
+          if ! timeout 180 adb wait-for-device; then
+            echo "ADB did not detect the emulator within 180 seconds."
+            kill -0 "$EMULATOR_PID" 2>/dev/null || echo "Emulator process has exited."
+            exit 1
+          fi
+
+          echo "Waiting up to 600 seconds for Android boot completion..."
+          BOOTED=0
+          for i in $(seq 1 120); do
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              echo "Emulator process exited during boot."
+              exit 1
+            fi
+            if [ "$(timeout 15 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
+              BOOTED=1
+              break
+            fi
+            echo "Android boot not complete yet (attempt $i/120)."
             sleep 5
           done
-          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1"
+          if [ "$BOOTED" -ne 1 ]; then
+            echo "Android did not report sys.boot_completed=1 within 600 seconds."
+            exit 1
+          fi
+
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
+          trap - EXIT
+          echo "Android emulator boot completed successfully."
 
       - name: Install exact ZRun APK
         run: |
