@@ -153,3 +153,17 @@ A successful acquisition requires all of the following:
 5. Evidence that the file is the OTA firmware rather than UI resources or an unrelated package.
 
 Firmware is not considered acquired until these criteria are met.
+
+
+### Correction: `device_serial_num` preview usage is not OTA evidence
+
+The relevant DEX call sites containing `device_serial_num` are in the dial/watch-face path:
+
+- `Lan/h0$j.invokeSuspend` logs “请求网络表盘预览” (“request network dial preview”) and supplies the stored integer to the dial-preview request.
+- `Lan/h0$n.invokeSuspend` logs “同步海量表盘详情” (“sync detailed dial information”) and uses the same stored integer while querying the dial database.
+- `Lan/h0.M0(Theme)` uses the value to form the local `dial_preview_urls_<serial>` cache key.
+- `Lan/t.P` is also in the dial/theme detail flow.
+
+Therefore the preview endpoint's `adaptNum` parameter is associated with dial/watch-face adaptation in the inspected call sites. It is **not established as the OTA firmware adaptation identifier**. The earlier inference that this might be the missing OTA serial was too broad and is withdrawn.
+
+The firmware-check path must be traced independently through `UpgradeViewModel.fetchOTAInfo`, `OTACheckManager.checkOTAVersion`, and `OtaConfigResolver`. No E05-specific adaptation value or successful firmware response has yet been established.
