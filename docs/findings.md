@@ -68,6 +68,19 @@ The online file matches the three mappings previously extracted from the APK ass
 
 **Interpretation boundary:** these are serial transition records. They do not identify an E05 mapping, do not establish that `780`, `783`, or `790` is the E05's current serial, and do not by themselves provide the adaptation number needed by the OTA flow. The online file's Last-Modified date is in 2024, so it is not evidence of a recently refreshed model catalog.
 
+
+### Stored device serial and admin preview lookup — bytecode-traced
+
+Further inspection of `classes5.dex` found the code that builds the admin preview request:
+
+- Class/method: `Lan/t.P(Lan/d$a;)`.
+- It reads the MMKV key `device_serial_num` through `Lzl/b0.i(String, int)`.
+- The getter is an integer getter backed by `MMKV.getInt`.
+- It appends that integer to `https://admin.zgntec.com/api/v1/common/file/preview?adaptNum=`.
+- This code path appears in the dial-preview/cache flow (the surrounding code handles dial preview URLs), not in the OTA request coroutine itself.
+
+This establishes that at least one app feature uses the stored integer preference `device_serial_num` as the `adaptNum` query value for the admin preview service. It does **not** yet prove that this is the exact serial/adaptation value used by the OTA check, nor identify the stored value for the user's E05. The generic BLE Device Information serial string `000000` is a separate observation and cannot be substituted for the app's integer preference without evidence.
+
 ### OTA and updater families
 
 The APK contains OTA-related classes/strings including:
