@@ -167,3 +167,20 @@ The relevant DEX call sites containing `device_serial_num` are in the dial/watch
 Therefore the preview endpoint's `adaptNum` parameter is associated with dial/watch-face adaptation in the inspected call sites. It is **not established as the OTA firmware adaptation identifier**. The earlier inference that this might be the missing OTA serial was too broad and is withdrawn.
 
 The firmware-check path must be traced independently through `UpgradeViewModel.fetchOTAInfo`, `OTACheckManager.checkOTAVersion`, and `OtaConfigResolver`. No E05-specific adaptation value or successful firmware response has yet been established.
+
+
+### OTA preflight and request construction — DEX method trace
+
+Inspected `classes5.dex`, class `com.zijun.zrun.ui.upgrade.a` (obfuscated class name; source metadata identifies it as the upgrade ViewModel), coroutine `a$e.invokeSuspend`:
+
+- OTA preflight reads MMKV `device_serial_num` via `Lzl/b0.i`. If unavailable, it reports `设备信息不完整` and `固件信息获取失败！适配号缺失` and exits before the HTTP request.
+- It separately reads `device_ui_version` and `device_firmware_version`; empty UI version blocks the UI-upgrade check.
+- Firmware version is split on literal dots and passed through a serial/version mapping comparison before request construction.
+- The request body is assembled with JSON keys `model`, `type`, `version`, and `appversion`; `type` is `OTA`, and this APK hardcodes `appversion` as `2.9.9`.
+- URL construction concatenates `https://www.zgntec.com/hy-cloud/app/` and `/upgrade`, yielding a double slash in the literal constructed path. The user's direct POST to that double-slash path was rejected by the server as an illegal request; the single-slash path returned 404. No successful API response or firmware URL has been observed.
+
+The method's `model` value is supplied through another helper and is not proven to be the BLE advertising name `E05`. The stored integer `device_serial_num` is a hard precondition for OTA lookup. The generic BLE serial `000000` has not been shown to populate that preference.
+
+### Old-device / serial mapping check
+
+The upgrade ViewModel's `Y0` method reads `device_serial_num` and `device_firmware_version`, splits the version, and compares the result against a list loaded into the app. This appears to be a legacy-device classification path. It is not yet evidence that the bundled `qxOtaConfig.json` entries apply to E05; that relationship remains unverified.
