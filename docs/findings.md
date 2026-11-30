@@ -380,3 +380,22 @@ The user opened Settings → Firmware Upgrade in the installed ZRun app and supp
 The MAC exactly matches the badge address recorded above. This confirms the visible Firmware Upgrade activity is bound to the expected E05 device and has loaded its current firmware version. The screen is idle before the OTA check; no server response or download URL has yet been observed.
 
 Next controlled step: user taps **Check for new versions** only, then captures the resulting screen. This is an OTA version check, not approval to install. Do not proceed with any installation or BLE firmware-write operation. Capture any displayed response/error exactly.
+
+
+### Live OTA check result — user screenshot, 2026-11-30
+
+After tapping **Check for new versions** on the confirmed E05 Firmware Upgrade screen, the app displayed a modal titled `Tips` with the exact message:
+
+`Already the latest version`
+
+The underlying screen still identifies current firmware `11.1.0.9` and MAC `46:80:00:03:45:71`.
+
+This establishes that the user-triggered check completed far enough for the app to display its no-update result. It is stronger evidence than the earlier idle screen, but it does **not by itself** prove:
+- the exact HTTP request URL or response body;
+- whether the server returned an explicit no-update status versus the app deciding locally from returned metadata;
+- whether a different firmware channel/model identifier exists for this hardware;
+- whether an older/current firmware package is available through another endpoint.
+
+No download URL or firmware binary was displayed. Do not describe this as firmware acquired or as proof that the backend has no E05 firmware at all.
+
+Next static-analysis target: trace the exact branch that emits `Already the latest version` in the OTA response handler, identify its response fields/status conditions, and map the response model to the request parameters. Then identify a way to capture the live request/response from the user's app (e.g. app logging, Android network capture where TLS pinning permits, or a controlled proxy test) without changing firmware or starting an update.
