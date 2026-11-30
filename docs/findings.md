@@ -506,3 +506,33 @@ The workflow was updated in commit 9c13966c251cbffb4ed2ea89b613f6b1b9a0a458 to:
 - record the installed package version if successful.
 
 This is a targeted recovery for the observed PackageManager broken-pipe failure. The new run must confirm whether it resolves the install issue. It still does not connect to the E05 or trigger a firmware update.
+
+
+### GitHub Actions Android emulator Run #10 — installation and startup capture — 2026-11-30
+
+Run #10 (46529097485), commit `9c13966c251cbffb4ed2ea89b613f6b1b9a0a458`, completed with job conclusion `success`.
+
+Verified:
+- Android 15 x86_64 emulator booted successfully under QEMU TCG software emulation.
+- Exact retained ZRun APK was pushed and installed successfully using non-streamed ADB installation.
+- Installed package reports `com.zijun.zrun`, versionName `2.9.9`, versionCode `2026112019`; APK size 362,567,428 bytes.
+- The launcher intent started ZRun far enough to display its initial welcome/consent screen.
+- The captured screenshot and UI hierarchy show an Android system dialog: `Digital Wellbeing isn't responding`. The ZRun welcome screen is visible behind the dialog, with the consent text and Cancel/Agree controls. The automated run did not dismiss the dialog or accept consent.
+- The logcat includes ZRun Bluetooth initialization messages indicating no GATT connection / Bluetooth not connected. No E05 was connected to this emulator.
+- The emulator reported no active network connection in the captured app-start window. No OTA check was initiated.
+- `run-as com.zijun.zrun` returned `package not debuggable`; app-private internal storage remains inaccessible through this route.
+- External app storage and Downloads inventories were empty; no OTA candidate files were found there. This says nothing about private internal app storage.
+- Artifact `e05-android-emulator-results`, ID `15433311982`, uploaded successfully. ZIP SHA-256: `1321bd755ede06e1573b0a138b125f23a56db3ffdc76fe4a9832fd112d8498b3`. Artifact expires 2026-12-14.
+
+### Run #10 interpretation and next step
+
+Run #10 proves that the exact APK installs and reaches its first-run consent screen in the emulator. It does not prove the app can complete startup in this slow TCG environment, reach its normal tabs, bind to the E05, perform an OTA check, or download firmware. The Digital Wellbeing ANR dialog is a guest-emulator/system responsiveness issue observed during this run; it is not evidence that ZRun itself crashed.
+
+The APK was also re-enumerated directly from the Run #10 artifact:
+- 7,331 ZIP entries.
+- 404,074,271 bytes total uncompressed entry data.
+- Largest entries are native application libraries for video/audio processing, Baidu navigation/maps, and SparkChain, plus fonts, speech assets, DEX files, and map resources.
+- No archive entry has a firmware package filename/extension such as `.ufw`, `.fw`, or a firmware image `.bin`. The known `assets/qxOtaConfig.json` is a small serial-remapping configuration, and `libjl_ota_auth.so` is a native library, not a standalone firmware image.
+- This inventory provides a concrete explanation for much of the APK's large size. It does not mathematically exclude opaque firmware bytes embedded inside a native library or resource blob, but no such payload has been identified.
+
+Next execution target is the user's Ubuntu desktop with KVM acceleration, where ZRun can be launched without the extreme TCG slowdown. The emulator should be given working network access and the first-run consent handled. This can advance static/runtime OTA investigation, but a real E05 BLE bind response still requires the physical badge. No firmware URL or firmware binary was obtained in Run #10.
