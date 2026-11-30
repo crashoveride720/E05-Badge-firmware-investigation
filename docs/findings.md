@@ -275,3 +275,10 @@ The OTA download path is separate from the BLE flashing path:
   - `/data/user/0/com.zijun.zrun/files/upgrade/bracelet_ui.ufw`
 
 This is a static path trace from the supplied APK, not evidence that either file currently exists on the user's phone. The download coroutine calls the OTA handoff after download completion, so the app may proceed to flashing immediately. The staged file should remain the most direct extraction target if the app's own check/download flow returns an E05 firmware package. Whether `adb shell run-as com.zijun.zrun` can read it depends on the installed app's debuggable flag; that has not been verified.
+
+
+### Extraction constraints from APK manifest
+
+The analyzed APK declares `allowBackup=true` but has no `android:debuggable` application attribute (therefore the default is non-debuggable). Consequently, `adb shell run-as com.zijun.zrun` is not expected to work on this build. The firmware staging directory is app-private internal storage, not the public Downloads directory. A backup-based extraction may be possible depending on the app's backup rules and Android version, but is not yet verified.
+
+The OTA check itself logs the new-version download URL in the app's logger as `发现新版本（type=...），下载地址：...` (“new version found … download address …”). The bind callback also logs the proprietary serial. Capturing the app's existing logs is therefore the lowest-impact way to obtain both the actual E05 request identity and the returned firmware URL without manually reproducing the API request.
