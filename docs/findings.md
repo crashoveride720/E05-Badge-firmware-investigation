@@ -399,3 +399,24 @@ This establishes that the user-triggered check completed far enough for the app 
 No download URL or firmware binary was displayed. Do not describe this as firmware acquired or as proof that the backend has no E05 firmware at all.
 
 Next static-analysis target: trace the exact branch that emits `Already the latest version` in the OTA response handler, identify its response fields/status conditions, and map the response model to the request parameters. Then identify a way to capture the live request/response from the user's app (e.g. app logging, Android network capture where TLS pinning permits, or a controlled proxy test) without changing firmware or starting an update.
+
+
+### Android runtime test-environment feasibility check — 2026-11-30
+
+User requested a working Android environment, installation of the supplied ZRun APK, and runtime testing rather than further repeated phone screenshots.
+
+The current analysis container was checked directly:
+- Host: Debian GNU/Linux 13, x86_64.
+- Supplied APK exists at `/mnt/data/com.zijun.zrun_2.9.9.apk`.
+- APK SHA-256 verified: `294d88470b554d5351297777fbfde3112d160c93578d4e3ae3fed39d6f06ccf1`.
+- APK size: 345.77 MiB.
+- Contains six DEX files and a binary Android manifest.
+- No `adb`, Android emulator, `sdkmanager`, `avdmanager`, `aapt`, `apkanalyzer`, Docker, Podman, or QEMU binary is installed.
+- No Android SDK environment variables are configured.
+- Attempt to reach Google's Android SDK repository failed at DNS resolution (`Could not resolve host: dl.google.com`).
+
+Conclusion: this execution container currently cannot install or launch an Android emulator, and cannot fetch Android SDK/emulator packages because outbound DNS/network access is unavailable. No APK installation or runtime test has been performed. Do not claim otherwise.
+
+Next viable execution environment must be a Linux VM/host with internet access and hardware virtualization (KVM) or a hosted Android device/emulator service. Install Android command-line tools, platform-tools, an emulator image matching the phone's Android API level, and use `adb install -r` to install this exact APK. The app's BLE-dependent E05 screens may require a physical Android device with BLE; an emulator can test app startup, navigation, OTA HTTP request construction, response handling, and TLS behavior only if its networking/security environment permits. Do not connect or flash firmware during these tests.
+
+The immediate test target is to instrument the OTA check request/response and identify the exact branch that displays `Already the latest version`. A runtime emulator alone does not provide the badge's proprietary bind response or real device serial; those values must be supplied from the app state or captured on a physical device.
