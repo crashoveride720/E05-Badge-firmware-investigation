@@ -436,3 +436,35 @@ A cloud runner route was assessed: GitHub Actions Linux hosted runners can be us
 Public web lookup found a third-party page listing ZRun 2.9.9 dated 2026-11-29 with a listed package size of 319.58 MB, but its Android download link is struck through / unavailable in the page content. This is not a verified direct binary source and cannot be substituted for the user's exact APK. The supplied APK size differs from that listing, so do not assume they are byte-identical.
 
 **Conclusion:** A GitHub Actions emulator is a viable cloud runtime architecture, but no Android emulator has yet been provisioned or APK installed. The remaining blocker is securely transferring the exact 345.77 MiB APK to the cloud runner (or locating a direct public URL whose downloaded file SHA-256 matches the recorded hash). Do not claim the cloud runtime is running. Do not ask the user to create a local VM.
+
+### GitHub Android emulator — runtime workflow upgraded — 2026-11-30
+
+The GitHub Actions workflow `.github/workflows/android-ota-investigation.yml` has been extended after successful Run #8:
+
+- It now launches the installed ZRun package through its launcher intent.
+- It waits 45 seconds for startup and captures the post-launch activity/window state.
+- It captures a screenshot and Android UI hierarchy XML.
+- It captures logcat from a clean buffer after launch.
+- It records whether Android `run-as` can access the package (without modifying app data).
+- It inventories externally accessible app/download files and filters candidate firmware/upgrade filenames.
+- All collected evidence is uploaded with the existing workflow artifact.
+
+The change is committed as `27afeeffbd457bd65e1315cc4155e1a4483873d4`.
+
+**Status boundary:** this is a workflow change only. It has not yet been dispatched or executed. It does not yet capture the E05-specific BLE bind response, and it does not initiate the Firmware Upgrade check. The emulator has no connected E05. It must not be described as having retrieved firmware or proven the vendor's live OTA response.
+
+### What the emulator can establish about the manufacturer OTA service
+
+The emulator can run the exact ZRun APK and record app-side logs and visible behavior. If the app performs an OTA check with sufficient device state, the run may expose the request/response behavior or a logged download URL. Without the E05's proprietary bind-confirmation values, however, the app's OTA preflight may stop before sending the request: the APK requires the stored integer `device_serial_num`, firmware version, and UI version populated from the proprietary 0x61 bind response.
+
+The existing static trace already establishes the request skeleton:
+- POST to the APK-constructed `https://www.zgntec.com/hy-cloud/app//upgrade` path.
+- JSON keys: `model`, `type`, `version`, `appversion`.
+- `type=OTA`; `appversion=2.9.9`.
+- `model` is derived from the stored serial and OTA resolver, not necessarily the literal BLE name `E05`.
+- The response model includes `downloadUrl` / `download_address` fields.
+- The download path uses HTTP GET and stages the result as `bracelet_ota.ufw` or `bracelet_ui.ufw` under the app-private `files/upgrade` directory.
+
+The direct HTTP tests previously performed were rejected by the server. They must not be repeated unchanged. The next useful evidence is the app's own runtime request and response, including any global OkHttp interceptor headers and the exact server response fields that lead to the UI message `Already the latest version`.
+
+No firmware URL or firmware binary has been obtained. The emulator run is intended to reduce uncertainty about app startup and runtime logging; it cannot substitute for the actual E05 bind values.
