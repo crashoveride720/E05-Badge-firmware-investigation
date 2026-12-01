@@ -19,7 +19,7 @@ import java.util.Map;
 public final class TrafficRecorder {
     private static final int MAX_EVENTS = 120000;
     private final List<JSONObject> events = new ArrayList<>();
-    private boolean enabled = true;
+    private boolean enabled = false;
     private long sequence = 0;
     private final String startedAt = now();
 

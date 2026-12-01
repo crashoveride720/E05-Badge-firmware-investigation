@@ -15,12 +15,15 @@ import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.os.Build;
+import android.text.format.DateFormat;
 import android.bluetooth.BluetoothStatusCodes;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.Intent;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.BroadcastReceiver;
 import android.content.IntentFilter;
@@ -29,7 +32,6 @@ import android.net.Uri;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbManager;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -56,6 +58,7 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -83,6 +86,8 @@ public class MainActivity extends Activity {
     private static final int REQ_SAVE_TRAFFIC = 44;
     private static final int REQ_PICK_PHOTO = 45;
     private static final int REQ_PICK_GIF = 46;
+    private static final int REQ_EXPORT_FIRMWARE = 47;
+    private static final int REQ_PICK_VIDEO = 48;
     private static final UUID E05_SERVICE_UUID = UUID.fromString("c2e6fd00-e966-1000-8000-bef9c223df6a");
     private static final UUID E05_WRITE_UUID = UUID.fromString("c2e6fd02-e966-1000-8000-bef9c223df6a");
     private static final UUID E05_NOTIFY_UUID = UUID.fromString("c2e6fd01-e966-1000-8000-bef9c223df6a");
@@ -104,20 +109,37 @@ public class MainActivity extends Activity {
     private UsbMassStorageReader.Result usbResult;
     private Button usbInspectButton, usbExportButton;
     private Button trafficToggleButton, trafficSaveButton;
-    private Button rcspConnectButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton;
+    private Button rcspConnectButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton, videoUploadButton, bindButton;
+    private Button otaCheckButton, firmwareDownloadButton, firmwareExportButton, firmwareUpdateButton;
     private int a2dSequence;
     private int videoDialWidth;
     private int videoDialHeight;
     private int videoDialBackgroundSupport;
     private int videoDialBackgroundState;
     private boolean gifTransferActive;
+    private boolean firmwareUpdateActive;
+    private E05JieliOtaManager jieliOtaManager;
+    private int deviceSerialNumber;
+    private int devicePlatform;
+    private byte[] deviceFunctionBytes = new byte[0];
+    private String deviceUiVersion = "";
+    private boolean deviceFunctionBit37;
+    private int deviceBindState;
+    private String devicePactVersion = "";
+    private String deviceFirmwareVersion = "";
     private QixA2dVideoTransfer qixVideoTransfer;
+    private OtaClient.CheckResult otaCheckResult;
+    private OtaClient.DownloadResult firmwareDownloadResult;
     private byte[] a2dRxPending = new byte[0];
     private final Queue<byte[]> a2dWriteQueue = new ArrayDeque<>();
     private boolean a2dWriteQueueActive;
     private RCSPController rcspController;
     private boolean rcspConnected;
     private boolean photoTransferActive;
+    private boolean photoPreparationActive;
+    private final Queue<File> pendingPhotoUploads = new ArrayDeque<>();
+    private int photoUploadTotal;
+    private int photoUploadDone;
     private final TrafficRecorder trafficRecorder = new TrafficRecorder();
     private boolean usbReceiverRegistered;
     private BluetoothLeScanner scanner;
@@ -156,7 +178,8 @@ public class MainActivity extends Activity {
         BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
         adapter = manager == null ? null : manager.getAdapter();
         usbManager = (UsbManager) getSystemService(USB_SERVICE);
-        initializeRcsp();
+        // Keep the native diagnostic BLE path isolated from the JieLi SDK.
+        // The vendor SDK is initialized only when the user explicitly selects RCSP.
         IntentFilter usbFilter = new IntentFilter(ACTION_USB_PERMISSION);
         usbFilter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbReceiver, usbFilter, Context.RECEIVER_NOT_EXPORTED);
@@ -246,8 +269,13 @@ public class MainActivity extends Activity {
             requestBluetoothPermissions();
             return;
         }
-        if (selected == null || rcspController == null) {
+        if (selected == null) {
             setStatus("Scan for the E05 first.");
+            return;
+        }
+        if (rcspController == null) initializeRcsp();
+        if (rcspController == null) {
+            setStatus("JieLi RCSP initialization failed. See diagnostic output.");
             return;
         }
         try {
@@ -273,6 +301,333 @@ public class MainActivity extends Activity {
             rcspController.connectDevice(selected, BluetoothConstant.PROTOCOL_TYPE_BLE);
         } catch (Exception e) {
             setStatus("RCSP connect failed: " + e.getMessage());
+        }
+    }
+
+    private void sendBindRequest() {
+        if (!rcspConnected) {
+            setStatus("Connect through JieLi RCSP before requesting device identity.");
+            return;
+        }
+        byte[] payload = new byte[13];
+        // ZRun's bind request encodes non-Chinese language in bit 1 and 12-hour
+        // format in bit 2. The flags are inverted from the human-readable settings.
+        int languageCode = "zh".equalsIgnoreCase(Locale.getDefault().getLanguage()) ? 0 : 1;
+        int hourSystem = DateFormat.is24HourFormat(this) ? 0 : 1;
+        payload[0] = (byte) ((hourSystem << 2) | (languageCode << 1));
+        long deviceId = buildZrunCompatibleDeviceId();
+        for (int i = 0; i < 6; i++) {
+            byte value = (byte) ((deviceId >>> (8 * i)) & 0xFF);
+            payload[1 + i] = value;
+            payload[7 + i] = value;
+        }
+        byte[] frame = buildA2dFrame(0x60, payload, false);
+        trafficRecorder.record("QIX_A2D", "PHONE_TO_BADGE", "BIND_REQUEST",
+                E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), frame, null,
+                "device_id=" + Long.toUnsignedString(deviceId));
+        boolean queued = sendA2dFrame(frame);
+        setStatus(queued ? "Identity/bind request sent; waiting for E05 response."
+                : "Identity/bind request could not be queued.");
+    }
+
+    private long buildZrunCompatibleDeviceId() {
+        String[] properties = new String[] {
+                Build.BOARD, Build.BRAND, Build.DEVICE, Build.DISPLAY, Build.HOST,
+                Build.ID, Build.MANUFACTURER, Build.MODEL, Build.PRODUCT
+        };
+        StringBuilder value = new StringBuilder("35");
+        for (String property : properties) {
+            value.append((property == null ? 0 : property.length()) % 10);
+        }
+        return Integer.toUnsignedLong(value.toString().hashCode());
+    }
+
+    private void parseBindResponse(byte[] payload) {
+        if (payload == null || payload.length < 23) {
+            append("E05 bind response is incomplete: " + (payload == null ? 0 : payload.length)
+                    + " bytes; vendor parser requires at least 23.");
+            return;
+        }
+        otaCheckResult = null;
+        firmwareDownloadResult = null;
+        deviceBindState = payload[0] & 0xFF;
+        devicePactVersion = decodePaddedAscii(payload, 1, 3);
+        deviceFirmwareVersion = decodePaddedAscii(payload, 4, 10);
+
+        int pactValue = 0;
+        try {
+            pactValue = Integer.parseInt(devicePactVersion.replace(".", ""));
+        } catch (NumberFormatException ignored) { }
+
+        devicePlatform = payload[14] & 0xFF;
+        deviceSerialNumber = payload[15] & 0xFF;
+        if (pactValue >= 26) {
+            if (payload.length < 17) {
+                append("E05 bind response is too short for the 16-bit serial field.");
+                return;
+            }
+            deviceSerialNumber |= (payload[16] & 0xFF) << 8;
+        }
+
+        int uiOffset = -1;
+        if (pactValue >= 29) uiOffset = 29;
+        else if (pactValue >= 27) uiOffset = 25;
+        else if (pactValue >= 26) uiOffset = 21;
+        if (pactValue >= 29 && payload.length < 33) {
+            append("E05 bind response protocol " + devicePactVersion + " requires 33 bytes; received "
+                    + payload.length + ". OTA identity is incomplete.");
+            return;
+        }
+        deviceUiVersion = uiOffset >= 0 && payload.length >= uiOffset + 4
+                ? decodePaddedAscii(payload, uiOffset, 4) : "";
+        deviceFunctionBytes = pactValue >= 29 && payload.length >= 33
+                ? Arrays.copyOfRange(payload, 25, 33) : new byte[0];
+        deviceFunctionBit37 = deviceFunctionBytes.length == 8
+                && ((deviceFunctionBytes[4] >>> 5) & 0x01) != 0;
+
+        trafficRecorder.record("QIX_A2D", "BADGE_TO_PHONE", "BIND_RESPONSE",
+                E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), payload, deviceBindState,
+                "serial=" + deviceSerialNumber + ", firmware=" + deviceFirmwareVersion
+                        + ", ui=" + deviceUiVersion + ", pact=" + devicePactVersion
+                        + ", platform=" + devicePlatform + ", function_config2=" + bytesToHex(deviceFunctionBytes)
+                        + ", function_bit37=" + deviceFunctionBit37);
+        runOnUiThread(() -> {
+            setStatus("E05 identity received: serial " + deviceSerialNumber
+                    + ", firmware " + deviceFirmwareVersion);
+            append("E05 bind response: state=" + deviceBindState
+                    + ", pact=" + devicePactVersion
+                    + ", firmware=" + deviceFirmwareVersion
+                    + ", serial=" + deviceSerialNumber
+                    + ", platform=" + devicePlatform
+                    + ", function_config2=" + bytesToHex(deviceFunctionBytes)
+                    + ", function_bit37=" + deviceFunctionBit37
+                    + ", UI_version=" + (deviceUiVersion.isEmpty() ? "(not available)" : deviceUiVersion));
+            refreshButtons();
+        });
+    }
+
+    private String decodePaddedAscii(byte[] data, int offset, int length) {
+        int end = offset + length;
+        while (end > offset && data[end - 1] == 0) end--;
+        return new String(data, offset, end - offset, StandardCharsets.US_ASCII).trim();
+    }
+
+    private int readIntBigEndian(byte[] data, int offset) {
+        return ((data[offset] & 0xFF) << 24)
+                | ((data[offset + 1] & 0xFF) << 16)
+                | ((data[offset + 2] & 0xFF) << 8)
+                | (data[offset + 3] & 0xFF);
+    }
+
+    private String firmwareExtensionFromUrl(String downloadUrl) {
+        try {
+            String path = new java.net.URL(downloadUrl).getPath();
+            int dot = path.lastIndexOf('.');
+            if (dot >= 0 && dot < path.length() - 1) {
+                String extension = path.substring(dot).toLowerCase(Locale.US);
+                if (extension.matches("\\.(ufw|bfu|bin|fw|img)")) return extension;
+            }
+        } catch (Exception ignored) { }
+        return ".bin";
+    }
+
+    private void confirmFirmwareUpdate() {
+        // Keep the button handler explicit: this build can check/download firmware,
+        // but must not flash an image until the E05 OTA transport is hardware-verified.
+        startFirmwareUpdate();
+    }
+
+    private void startFirmwareUpdate() {
+        firmwareUpdateActive = false;
+        String reason = "Firmware flashing is disabled. The recovered Qix C0-C5 protocol is "
+                + "the video-dial media-transfer path; the original ZRun Qix OTAManager/JieLi OTA "
+                + "transport bridge and downloaded package compatibility are not yet verified on E05 hardware.";
+        trafficRecorder.record("OTA", "LOCAL", "FIRMWARE_FLASH_BLOCKED",
+                null, null, null, null, reason);
+        append(reason);
+        setStatus("Firmware package check/download is available. Flashing remains disabled pending E05 hardware validation.");
+        refreshButtons();
+    }
+
+    private void startJieliFirmwareUpdate() {
+        firmwareUpdateActive = true;
+        refreshButtons();
+        setStatus("Starting JieLi OTA using the downloaded firmware package...");
+        try {
+            jieliOtaManager = new E05JieliOtaManager(this, selected,
+                    firmwareDownloadResult.file.getAbsolutePath(), new E05JieliOtaManager.Listener() {
+                @Override public void onStart() {
+                    trafficRecorder.record("JIELI_OTA", "PHONE_TO_BADGE", "OTA_START",
+                            E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), null, null,
+                            firmwareDownloadResult.file.getName());
+                    runOnUiThread(() -> setStatus("JieLi OTA started."));
+                }
+
+                @Override public void onNeedReconnect(String sourceAddress, boolean needReconnect) {
+                    trafficRecorder.record("JIELI_OTA", "LOCAL", "OTA_RECONNECT_REQUEST",
+                            null, null, null, null, "source=" + sourceAddress + ", required=" + needReconnect);
+                    runOnUiThread(() -> setStatus("JieLi OTA requested reconnect: " + needReconnect));
+                }
+
+                @Override public void onProgress(int percent, float speed) {
+                    trafficRecorder.record("JIELI_OTA", "PHONE_TO_BADGE", "OTA_PROGRESS",
+                            E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), null, percent,
+                            "speed=" + speed);
+                    runOnUiThread(() -> setStatus("JieLi firmware update: " + percent + "%"));
+                }
+
+                @Override public void onComplete() {
+                    runOnUiThread(() -> {
+                        firmwareUpdateActive = false;
+                        releaseJieliOtaManager();
+                        trafficRecorder.record("JIELI_OTA", "BADGE_TO_PHONE", "OTA_COMPLETE",
+                                E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), null, 100, null);
+                        setStatus("JieLi firmware update completed. Reconnect and read E05 identity again.");
+                        refreshButtons();
+                    });
+                }
+
+                @Override public void onCancelled() {
+                    runOnUiThread(() -> {
+                        firmwareUpdateActive = false;
+                        releaseJieliOtaManager();
+                        setStatus("JieLi firmware update cancelled.");
+                        refreshButtons();
+                    });
+                }
+
+                @Override public void onError(String message) {
+                    runOnUiThread(() -> {
+                        firmwareUpdateActive = false;
+                        releaseJieliOtaManager();
+                        trafficRecorder.record("JIELI_OTA", "LOCAL", "OTA_ERROR",
+                                null, null, null, null, message);
+                        setStatus("JieLi firmware update failed: " + message);
+                        refreshButtons();
+                    });
+                }
+            });
+            jieliOtaManager.start();
+        } catch (Exception e) {
+            firmwareUpdateActive = false;
+            releaseJieliOtaManager();
+            setStatus("Cannot start JieLi OTA: " + e.getMessage());
+            refreshButtons();
+        }
+    }
+
+    private void releaseJieliOtaManager() {
+        if (jieliOtaManager != null) {
+            try { jieliOtaManager.release(); } catch (Exception ignored) { }
+            jieliOtaManager = null;
+        }
+    }
+
+    private void checkFirmwareUpdate() {
+        if (deviceSerialNumber == 0 || deviceFirmwareVersion == null || deviceFirmwareVersion.isEmpty()) {
+            setStatus("Read E05 identity first (button 15).");
+            return;
+        }
+        otaCheckButton.setEnabled(false);
+        setStatus("Resolving E05 OTA model and checking the ZRun update service...");
+        final int serial = deviceSerialNumber;
+        final String version = deviceFirmwareVersion;
+        new Thread(() -> {
+            try {
+                OtaClient.CheckResult result = OtaClient.checkFirmware(
+                        MainActivity.this, serial, version, trafficRecorder);
+                runOnUiThread(() -> {
+                    otaCheckResult = result;
+                    firmwareDownloadResult = null;
+                    append("OTA check request: " + result.requestJson);
+                    append("OTA check response: code=" + result.responseCode + ", message=" + result.message
+                            + ", model=" + result.resolvedModel
+                            + ", mapping_applied=" + result.mappingApplied
+                            + ", current=" + result.firmwareVersion);
+                    if (result.hasDownload()) {
+                        append("Firmware available: " + result.upgradeTitle
+                                + ", target=" + result.upgradeVersion
+                                + ", size=" + result.upgradeSize
+                                + ", URL=" + result.downloadAddress);
+                        setStatus("Firmware package available. Review details, then download it.");
+                    } else {
+                        append("OTA response body: " + result.responseJson);
+                        setStatus("OTA check completed; server did not provide a firmware download URL.");
+                    }
+                    refreshButtons();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    setStatus("Firmware check failed: " + e.getMessage());
+                    append("Firmware check failed: " + e);
+                    refreshButtons();
+                });
+            }
+        }, "E05-OTA-Check").start();
+    }
+
+    private void downloadFirmwarePackage() {
+        if (otaCheckResult == null || !otaCheckResult.hasDownload()) {
+            setStatus("Run the firmware check first.");
+            return;
+        }
+        firmwareDownloadButton.setEnabled(false);
+        setStatus("Downloading firmware package from the OTA server...");
+        String targetVersion = otaCheckResult.upgradeVersion == null
+                ? "unknown" : otaCheckResult.upgradeVersion.replaceAll("[^A-Za-z0-9._-]", "_");
+        String extension = firmwareExtensionFromUrl(otaCheckResult.downloadAddress);
+        File destination = new File(getCacheDir(), "e05-firmware-" + targetVersion + extension);
+        String downloadUrl = otaCheckResult.downloadAddress;
+        new Thread(() -> {
+            try {
+                OtaClient.DownloadResult result = OtaClient.downloadFirmware(
+                        downloadUrl, destination, trafficRecorder);
+                runOnUiThread(() -> {
+                    firmwareDownloadResult = result;
+                    append("Firmware package downloaded: " + result.bytes + " bytes"
+                            + ", SHA-256=" + result.sha256
+                            + ", content-type=" + result.contentType
+                            + ", final-url=" + result.finalUrl
+                            + ", cache-file=" + result.file.getAbsolutePath());
+                    setStatus("Firmware package downloaded and recorded. Flashing remains locked pending package and transport validation.");
+                    refreshButtons();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    setStatus("Firmware download failed: " + e.getMessage());
+                    append("Firmware download failed: " + e);
+                    refreshButtons();
+                });
+            }
+        }, "E05-OTA-Download").start();
+    }
+
+    private void exportFirmwarePackage() {
+        if (firmwareDownloadResult == null || firmwareDownloadResult.file == null
+                || !firmwareDownloadResult.file.isFile()) {
+            setStatus("Download the firmware package first.");
+            return;
+        }
+        String version = otaCheckResult == null || otaCheckResult.upgradeVersion == null
+                ? "download" : otaCheckResult.upgradeVersion.replaceAll("[^A-Za-z0-9._-]", "_");
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/octet-stream");
+        intent.putExtra(Intent.EXTRA_TITLE, "e05-firmware-" + version + ".bin");
+        startActivityForResult(intent, REQ_EXPORT_FIRMWARE);
+    }
+
+    private void copyFirmwareToUri(Uri destinationUri) throws Exception {
+        if (firmwareDownloadResult == null || firmwareDownloadResult.file == null) {
+            throw new IllegalStateException("No downloaded firmware file is available.");
+        }
+        try (InputStream input = new FileInputStream(firmwareDownloadResult.file);
+             OutputStream output = getContentResolver().openOutputStream(destinationUri, "w")) {
+            if (output == null) throw new IllegalStateException("Cannot open export destination.");
+            byte[] buffer = new byte[32768];
+            int read;
+            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+            output.flush();
         }
     }
 
@@ -326,6 +681,57 @@ public class MainActivity extends Activity {
                 });
             }
         }, "E05-GIF-Convert").start();
+    }
+
+    private void chooseVideo() {
+        if (!rcspConnected) {
+            setStatus("Connect through JieLi RCSP before uploading a video.");
+            return;
+        }
+        if (videoDialWidth <= 0 || videoDialHeight <= 0) {
+            setStatus("Query video-dial capabilities first (button 13).");
+            queryVideoDialInfo();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("video/*");
+        startActivityForResult(intent, REQ_PICK_VIDEO);
+    }
+
+    private void processVideoUri(Uri uri) {
+        if (!rcspConnected || videoDialWidth <= 0 || videoDialHeight <= 0) {
+            setStatus("The E05 connection or video-dial capabilities are unavailable.");
+            return;
+        }
+        if (gifTransferActive) {
+            setStatus("A GIF/video-dial transfer is already active.");
+            return;
+        }
+        gifTransferActive = true;
+        refreshButtons();
+        setStatus("Converting video to E05 MJPEG AVI (audio is not transferred)...");
+        new Thread(() -> {
+            File aviFile = new File(getCacheDir(), "video_" + (System.currentTimeMillis() / 1000L) + "_push.avi");
+            try {
+                VideoToAviConverter.convert(this, uri, aviFile, videoDialWidth, videoDialHeight);
+                byte[] packageBytes = QixVideoPackage.build(
+                        aviFile, videoDialWidth, videoDialHeight, videoDialBackgroundSupport);
+                runOnUiThread(() -> {
+                    append("Video converted: AVI=" + aviFile.length() + " bytes, Qix package="
+                            + packageBytes.length + " bytes, display=" + videoDialWidth + "x" + videoDialHeight
+                            + ", background_support=" + videoDialBackgroundSupport);
+                    startQixVideoTransfer(packageBytes);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    gifTransferActive = false;
+                    setStatus("Video conversion failed: " + e.getMessage());
+                    append("Video conversion failed: " + e);
+                    refreshButtons();
+                });
+            }
+        }, "E05-Video-Convert").start();
     }
 
     private void startQixVideoTransfer(byte[] packageBytes) {
@@ -457,6 +863,9 @@ public class MainActivity extends Activity {
         trafficRecorder.record("QIX_A2D", "BADGE_TO_PHONE", "FRAME",
                 E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), frame, null,
                 String.format(Locale.US, "command=0x%02X payload_length=%d", command, payloadLength));
+        if (command == 0x61) {
+            parseBindResponse(payload);
+        }
         if (command == 0x49 && payload.length >= 8) {
             videoDialWidth = readUInt16LE(payload, 0);
             videoDialHeight = readUInt16LE(payload, 2);
@@ -489,6 +898,7 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("image/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(intent, REQ_PICK_PHOTO);
     }
 
@@ -508,7 +918,7 @@ public class MainActivity extends Activity {
                 (source.getHeight() - side) / 2, side, side);
         Bitmap scaled = Bitmap.createScaledBitmap(square, 368, 368, true);
         long epochSeconds = System.currentTimeMillis() / 1000L;
-        File outputFile = new File(getCacheDir(), "f_" + epochSeconds + ".jpg");
+        File outputFile = new File(getCacheDir(), "f_" + epochSeconds + "_" + System.currentTimeMillis() + ".jpg");
         try (FileOutputStream out = new FileOutputStream(outputFile)) {
             if (!scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)) {
                 throw new IllegalStateException("JPEG encoding failed.");
@@ -520,13 +930,67 @@ public class MainActivity extends Activity {
         if (scaled != source) scaled.recycle();
         trafficRecorder.record("FILE", "PHONE_LOCAL", "PHOTO_PREPARED", null, null, null, null,
                 "name=" + outputFile.getName() + ", bytes=" + outputFile.length() + ", dimensions=368x368");
-        append("Prepared " + outputFile.getName() + " (" + outputFile.length() + " bytes, 368x368 JPEG).");
+        runOnUiThread(() -> append("Prepared " + outputFile.getName() + " (" + outputFile.length() + " bytes, 368x368 JPEG)."));
         return outputFile;
+    }
+
+    private void prepareAndQueuePhotos(List<Uri> uris) {
+        if (uris == null || uris.isEmpty()) return;
+        pendingPhotoUploads.clear();
+        photoUploadTotal = uris.size();
+        photoUploadDone = 0;
+        photoPreparationActive = true;
+        refreshButtons();
+        setStatus("Preparing " + photoUploadTotal + " selected image(s)...");
+        new Thread(() -> {
+            List<File> prepared = new ArrayList<>();
+            try {
+                for (Uri uri : uris) prepared.add(normalizePhoto(uri));
+                runOnUiThread(() -> {
+                    photoPreparationActive = false;
+                    pendingPhotoUploads.addAll(prepared);
+                    append("Prepared " + prepared.size() + " image(s). Uploading sequentially to avoid overlapping RCSP transfers.");
+                    startNextPhotoTransfer();
+                });
+            } catch (Exception e) {
+                for (File file : prepared) try { file.delete(); } catch (Exception ignored) { }
+                runOnUiThread(() -> {
+                    photoPreparationActive = false;
+                    pendingPhotoUploads.clear();
+                    setStatus("Photo preparation failed: " + e.getMessage());
+                    append("Photo preparation failed: " + e);
+                    refreshButtons();
+                });
+            }
+        }, "E05-Photo-Prepare").start();
+    }
+
+    private void startNextPhotoTransfer() {
+        File next = pendingPhotoUploads.poll();
+        if (next == null) {
+            photoTransferActive = false;
+            photoPreparationActive = false;
+            setStatus("Photo batch complete: " + photoUploadDone + "/" + photoUploadTotal + " uploaded.");
+            append("Photo batch complete: " + photoUploadDone + "/" + photoUploadTotal + ".");
+            refreshButtons();
+            return;
+        }
+        setStatus("Uploading photo " + (photoUploadDone + 1) + " of " + photoUploadTotal + "...");
+        startPhotoTransfer(next);
+    }
+
+    private void failPhotoQueue(String message) {
+        pendingPhotoUploads.clear();
+        photoTransferActive = false;
+        photoPreparationActive = false;
+        setStatus(message);
+        append(message);
+        refreshButtons();
     }
 
     private void startPhotoTransfer(File file) {
         if (!rcspConnected || file == null || !file.isFile()) {
-            setStatus("RCSP is not connected or the prepared photo is missing.");
+            failPhotoQueue("RCSP is not connected or a prepared photo is missing.");
             return;
         }
         try {
@@ -550,13 +1014,13 @@ public class MainActivity extends Activity {
                 }
             }
             if (target == null) {
-                setStatus("E05 reported no online writable storage through JieLi FileOp.");
+                failPhotoQueue("E05 reported no online writable storage through JieLi FileOp.");
                 append("Online storage list: " + (storages == null ? "null" : storages.size()));
                 return;
             }
             BluetoothDevice usingDevice = rcspController.getUsingDevice();
             if (usingDevice == null) {
-                setStatus("JieLi SDK has no active device selected.");
+                failPhotoQueue("JieLi SDK has no active device selected.");
                 return;
             }
             CreateFileParam param = new CreateFileParam(usingDevice, file, target);
@@ -584,36 +1048,30 @@ public class MainActivity extends Activity {
                             null, null, null, null, file.getName());
                     runOnUiThread(() -> {
                         photoTransferActive = false;
-                        setStatus("Photo upload completed. Verify the image on the E05.");
-                        append("Photo upload task completed: " + file.getName());
-                        refreshButtons();
+                        photoUploadDone++;
+                        append("Photo upload task completed: " + file.getName()
+                                + " (" + photoUploadDone + "/" + photoUploadTotal + ").");
+                        startNextPhotoTransfer();
                     });
                 }
                 @Override public void onCancel(int reason) {
                     trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_CANCELLED",
                             null, null, null, reason, file.getName());
                     runOnUiThread(() -> {
-                        photoTransferActive = false;
-                        setStatus("Photo upload cancelled: " + reason);
-                        refreshButtons();
+                        failPhotoQueue("Photo upload cancelled: " + reason);
                     });
                 }
                 @Override public void onError(int code, String message) {
                     trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_ERROR",
                             null, null, null, code, message);
                     runOnUiThread(() -> {
-                        photoTransferActive = false;
-                        setStatus("Photo upload failed: " + code + " " + message);
-                        append("Photo upload failed: code=" + code + ", message=" + message);
-                        refreshButtons();
+                        failPhotoQueue("Photo upload failed: " + code + " " + message);
                     });
                 }
             });
         } catch (Exception e) {
-            photoTransferActive = false;
-            setStatus("Photo upload could not start: " + e.getMessage());
+            failPhotoQueue("Photo upload could not start: " + e.getMessage());
             append("Photo upload setup error: " + e);
-            refreshButtons();
         }
     }
 
@@ -683,7 +1141,7 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(20, 18, 20, 18);
         TextView heading = new TextView(this);
-        heading.setText("E05 DIAGNOSTIC");
+        heading.setText("E05 UTILITY");
         heading.setTextSize(23);
         heading.setPadding(0, 0, 0, 10);
         root.addView(heading);
@@ -698,13 +1156,19 @@ public class MainActivity extends Activity {
         firmwareButton = addButton(root, "5. Save firmware capture (.bin)");
         usbInspectButton = addButton(root, "6. Inspect E05 USB storage (read-only)");
         usbExportButton = addButton(root, "7. Export USB files (.zip)");
-        trafficToggleButton = addButton(root, "8. Stop traffic capture");
+        trafficToggleButton = addButton(root, "8. Start traffic capture");
         trafficSaveButton = addButton(root, "9. Save traffic capture (.json)");
         rcspConnectButton = addButton(root, "10. Connect using JieLi RCSP");
-        photoUploadButton = addButton(root, "11. Upload photo to E05");
+        photoUploadButton = addButton(root, "11. Upload photo(s) to E05");
         a2dProbeButton = addButton(root, "12. Query E05 display size (A2D)");
         videoInfoButton = addButton(root, "13. Query video-dial capabilities");
         gifUploadButton = addButton(root, "14. Upload animated GIF to E05");
+        videoUploadButton = addButton(root, "15. Upload video file to E05");
+        bindButton = addButton(root, "16. Read E05 identity (bind request)");
+        otaCheckButton = addButton(root, "17. Check for firmware update");
+        firmwareDownloadButton = addButton(root, "18. Download firmware package");
+        firmwareExportButton = addButton(root, "19. Export downloaded firmware package");
+        firmwareUpdateButton = addButton(root, "20. Firmware flashing disabled (validation pending)");
         scanButton.setOnClickListener(v -> startScan());
         connectButton.setOnClickListener(v -> connectSelected());
         readButton.setOnClickListener(v -> readDeviceInformation());
@@ -719,6 +1183,12 @@ public class MainActivity extends Activity {
         a2dProbeButton.setOnClickListener(v -> queryPictureSize());
         videoInfoButton.setOnClickListener(v -> queryVideoDialInfo());
         gifUploadButton.setOnClickListener(v -> chooseGif());
+        videoUploadButton.setOnClickListener(v -> chooseVideo());
+        bindButton.setOnClickListener(v -> sendBindRequest());
+        otaCheckButton.setOnClickListener(v -> checkFirmwareUpdate());
+        firmwareDownloadButton.setOnClickListener(v -> downloadFirmwarePackage());
+        firmwareExportButton.setOnClickListener(v -> exportFirmwarePackage());
+        firmwareUpdateButton.setOnClickListener(v -> confirmFirmwareUpdate());
         ScrollView scroll = new ScrollView(this);
         output = new TextView(this);
         output.setTextSize(13);
@@ -760,11 +1230,27 @@ public class MainActivity extends Activity {
             rcspConnectButton.setEnabled(selected != null && !rcspConnected && !connected);
             rcspConnectButton.setText(rcspConnected ? "10. JieLi RCSP connected" : "10. Connect using JieLi RCSP");
         }
-        if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive);
-        if (a2dProbeButton != null) a2dProbeButton.setEnabled(rcspConnected);
-        if (videoInfoButton != null) videoInfoButton.setEnabled(rcspConnected);
+        if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive
+                && !photoPreparationActive && !gifTransferActive && !firmwareUpdateActive);
+        if (a2dProbeButton != null) a2dProbeButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive && !firmwareUpdateActive);
+        if (videoInfoButton != null) videoInfoButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive && !firmwareUpdateActive);
         if (gifUploadButton != null) gifUploadButton.setEnabled(rcspConnected && !gifTransferActive
+                && !photoTransferActive && !photoPreparationActive && !firmwareUpdateActive && videoDialWidth > 0 && videoDialHeight > 0);
+        if (videoUploadButton != null) videoUploadButton.setEnabled(rcspConnected && !gifTransferActive
+                && !photoTransferActive && !photoPreparationActive && !firmwareUpdateActive
                 && videoDialWidth > 0 && videoDialHeight > 0);
+        if (bindButton != null) bindButton.setEnabled(rcspConnected && !gifTransferActive && !photoTransferActive && !firmwareUpdateActive);
+        if (otaCheckButton != null) otaCheckButton.setEnabled(rcspConnected && deviceSerialNumber != 0
+                && !deviceFirmwareVersion.isEmpty() && !gifTransferActive && !photoTransferActive && !firmwareUpdateActive);
+        if (firmwareDownloadButton != null) firmwareDownloadButton.setEnabled(
+                otaCheckResult != null && otaCheckResult.hasDownload() && firmwareDownloadResult == null);
+        if (firmwareExportButton != null) firmwareExportButton.setEnabled(
+                firmwareDownloadResult != null && firmwareDownloadResult.file != null
+                        && firmwareDownloadResult.file.isFile());
+        if (firmwareUpdateButton != null) {
+            firmwareUpdateButton.setEnabled(false);
+            firmwareUpdateButton.setText("19. Firmware flashing disabled (validation pending)");
+        }
     }
 
     private boolean hasBluetoothPermissions() {
@@ -925,6 +1411,14 @@ public class MainActivity extends Activity {
                     setStatus("Service discovery failed: " + statusCode);
                     return;
                 }
+                // Discovery is deliberately passive. Do not subscribe to every
+                // notification characteristic or read every readable attribute
+                // automatically: some badge characteristics are vendor-specific,
+                // and the initial bulk GATT sequence obscures connection failures.
+                readQueue.clear();
+                descriptorQueue.clear();
+                readIndex = 0;
+                initialReadsStarted = false;
                 List<BluetoothGattService> services = bluetoothGatt.getServices();
                 trafficRecorder.record("BLE", "BADGE_TO_PHONE", "SERVICE_DISCOVERY_COMPLETE", null, null, null, statusCode, "service_count=" + services.size());
                 append("Discovered " + services.size() + " service(s):");
@@ -932,19 +1426,9 @@ public class MainActivity extends Activity {
                     append("SERVICE " + service.getUuid());
                     for (BluetoothGattCharacteristic ch : service.getCharacteristics()) {
                         append("  CHAR " + characteristicLabel(ch.getUuid()) + " [" + ch.getUuid() + "] " + propertyNames(ch.getProperties()));
-                        if ((ch.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ) != 0) {
-                            readQueue.add(ch);
-                        }
-                        if ((ch.getProperties() & (BluetoothGattCharacteristic.PROPERTY_NOTIFY | BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0) {
-                            BluetoothGattDescriptor d = ch.getDescriptor(CCCD);
-                            if (d != null) descriptorQueue.add(d);
-                        }
                     }
                 }
-                setStatus("Services discovered. Enabling notifications and reading available characteristics.");
-                readIndex = 0;
-                initialReadsStarted = false;
-                writeNextDescriptor();
+                setStatus("Connected. Services discovered. No automatic reads or notifications were started.");
             });
         }
 
@@ -1278,20 +1762,39 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_EXPORT_FIRMWARE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                try {
+                    copyFirmwareToUri(data.getData());
+                    setStatus("Firmware package exported.");
+                } catch (Exception e) {
+                    setStatus("Firmware export failed: " + e.getMessage());
+                }
+            }
+            return;
+        }
         if (requestCode == REQ_PICK_GIF) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) processGifUri(data.getData());
             return;
         }
         if (requestCode == REQ_PICK_PHOTO) {
-            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                try {
-                    File photoFile = normalizePhoto(data.getData());
-                    startPhotoTransfer(photoFile);
-                } catch (Exception e) {
-                    setStatus("Photo preparation failed: " + e.getMessage());
-                    append("Photo preparation failed: " + e);
+            if (resultCode == RESULT_OK && data != null) {
+                List<Uri> selectedUris = new ArrayList<>();
+                ClipData clips = data.getClipData();
+                if (clips != null && clips.getItemCount() > 0) {
+                    for (int i = 0; i < clips.getItemCount(); i++) {
+                        Uri itemUri = clips.getItemAt(i).getUri();
+                        if (itemUri != null) selectedUris.add(itemUri);
+                    }
+                } else if (data.getData() != null) {
+                    selectedUris.add(data.getData());
                 }
+                if (!selectedUris.isEmpty()) prepareAndQueuePhotos(selectedUris);
             }
+            return;
+        }
+        if (requestCode == REQ_PICK_VIDEO) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) processVideoUri(data.getData());
             return;
         }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
@@ -1320,7 +1823,7 @@ public class MainActivity extends Activity {
 
     private JSONObject buildDumpJson() throws Exception {
         JSONObject root = new JSONObject();
-        root.put("tool", "E05 Diagnostic");
+        root.put("tool", "E05 Utility");
         root.put("captured_at", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(new Date()));
         root.put("device_name", selected == null ? JSONObject.NULL : selected.getName());
         root.put("device_address", selected == null ? JSONObject.NULL : selected.getAddress());
@@ -1349,6 +1852,7 @@ public class MainActivity extends Activity {
             try { rcspController.removeBTRcspEventCallback(rcspEventCallback); } catch (Exception ignored) {}
             try { rcspController.getBtOperation().unregisterBluetoothCallback(rcspBluetoothCallback); } catch (Exception ignored) {}
             try { if (qixVideoTransfer != null) qixVideoTransfer.cancel(); } catch (Exception ignored) {}
+            releaseJieliOtaManager();
             try { if (rcspConnected && selected != null) rcspController.disconnectDevice(selected); } catch (Exception ignored) {}
         }
     }

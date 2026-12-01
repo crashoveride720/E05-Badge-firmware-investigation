@@ -1,4 +1,4 @@
-name: Build clean E05 Diagnostic APK
+name: Build clean E05 Utility APK
 
 on:
   push:
@@ -45,17 +45,20 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Fetch pinned JieLi RCSP SDK
+      - name: Fetch pinned JieLi SDKs
         run: |
           set -euo pipefail
           mkdir -p e05-clean-tool/app/libs
           base="https://raw.githubusercontent.com/Jieli-Tech/Android-JL_Bluetooth/6293873b641ffd8d461773873ecedef1a9d9038d/libs"
           curl --fail --location --retry 4 --retry-all-errors "$base/jl_bluetooth_rcsp_V4.2.0_40250-release.aar" -o e05-clean-tool/app/libs/jl_bluetooth_rcsp.aar
           curl --fail --location --retry 4 --retry-all-errors "$base/jldecryption_v0.4-release.aar" -o e05-clean-tool/app/libs/jldecryption.aar
+          curl --fail --location --retry 4 --retry-all-errors "$base/jl_bt_ota_V1.10.0_10932-release.aar" -o e05-clean-tool/app/libs/jl_bt_ota.aar
           unzip -t e05-clean-tool/app/libs/jl_bluetooth_rcsp.aar
           unzip -t e05-clean-tool/app/libs/jldecryption.aar
+          unzip -t e05-clean-tool/app/libs/jl_bt_ota.aar
           mkdir -p output
           sha256sum e05-clean-tool/app/libs/*.aar | tee output-sdk-sha256.txt
+
       - name: Build APK
         run: |
           set -euo pipefail
@@ -63,32 +66,49 @@ jobs:
           gradle --no-daemon :app:assembleDebug --stacktrace
           cd ..
           mkdir -p output
-          cp e05-clean-tool/app/build/outputs/apk/debug/app-debug.apk output/E05-Diagnostic-Clean.apk
-          aapt dump badging output/E05-Diagnostic-Clean.apk | tee output/package-info.txt
-          aapt dump permissions output/E05-Diagnostic-Clean.apk | tee output/permissions.txt
-          apksigner verify --verbose output/E05-Diagnostic-Clean.apk
-          zipalign -c -P 16 -v 4 output/E05-Diagnostic-Clean.apk
-          sha256sum output/E05-Diagnostic-Clean.apk | tee output/SHA256SUMS.txt
+          cp e05-clean-tool/app/build/outputs/apk/debug/app-debug.apk output/E05-Utility.apk
+          aapt dump badging output/E05-Utility.apk | tee output/package-info.txt
+          aapt dump permissions output/E05-Utility.apk | tee output/permissions.txt
+          apksigner verify --verbose output/E05-Utility.apk
+          zipalign -c -P 16 -v 4 output/E05-Utility.apk
+          sha256sum output/E05-Utility.apk | tee output/SHA256SUMS.txt
 
-      - name: Verify clean permission surface
+      - name: Verify privacy and security surface
         run: |
           set -euo pipefail
-          if grep -E "READ_SMS|RECEIVE_SMS|READ_CONTACTS|READ_CALL_LOG|ANSWER_PHONE_CALLS|READ_PHONE_STATE|READ_PHONE_NUMBERS|SYSTEM_ALERT_WINDOW|AD_ID|ACCESS_ADSERVICES" output/permissions.txt; then
-            echo "Unexpected sensitive, advertising, or tracking permission found."
+          apk="output/E05-Utility.apk"
+
+          if grep -E "READ_SMS|RECEIVE_SMS|SEND_SMS|READ_CONTACTS|WRITE_CONTACTS|READ_CALL_LOG|WRITE_CALL_LOG|ANSWER_PHONE_CALLS|READ_PHONE_STATE|READ_PHONE_NUMBERS|SYSTEM_ALERT_WINDOW|AD_ID|ACCESS_ADSERVICES|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|ACCESS_BACKGROUND_LOCATION|RECORD_AUDIO|CAMERA" output/permissions.txt; then
+            echo "Unexpected sensitive, advertising, or broad-storage permission found."
             exit 1
           fi
-          if unzip -p output/E05-Diagnostic-Clean.apk classes.dex | strings | grep -Ei "com\.google\.android\.gms\.ads|com\.umeng|com\.bytedance\.sdk\.openadsdk|doubleclick\.net|umeng\.com"; then
-            echo "Unexpected advertising or analytics SDK signature found."
+
+          # Scan all DEX files for known advertising and analytics SDK fingerprints.
+          dex_files="$(unzip -Z1 "$apk" | grep -E '^classes([0-9]+)?[.]dex$' || true)"
+          test -n "$dex_files"
+          while IFS= read -r dex; do
+            if unzip -p "$apk" "$dex" | strings -a | grep -Eiq 'com[.]google[.]android[.]gms[.]ads|com[.]umeng|com[.]bytedance[.]sdk[.]openadsdk|doubleclick[.]net|umeng[.]com|appsflyer|adjust[.]com|firebase[./]analytics|com[.]facebook[.]appevents|oaid'; then
+              echo "Unexpected advertising or tracking SDK signature found in $dex."
+              exit 1
+            fi
+          done <<< "$dex_files"
+
+          if ! grep -q "android.permission.INTERNET" output/permissions.txt; then
+            echo "INTERNET permission is required for the manually invoked OTA functions."
             exit 1
           fi
-          echo "No targeted ad/analytics SDK or unnecessary sensitive permission signatures found."
+          if grep -q "application-debuggable" output/package-info.txt; then
+            echo "Debuggable APK is not acceptable for phone installation."
+            exit 1
+          fi
+          echo "Privacy checks passed."
 
       - name: Upload APK and build evidence
         uses: actions/upload-artifact@v4
         with:
-          name: e05-clean-diagnostic-apk
+          name: e05-utility-apk
           path: |
-            output/E05-Diagnostic-Clean.apk
+            output/E05-Utility.apk
             output/package-info.txt
             output/permissions.txt
             output/SHA256SUMS.txt

@@ -35,7 +35,7 @@ public final class QixVideoPackage {
                 ? 0 : Integer.numberOfTrailingZeros(backgroundSupportFlag);
         header[2] = (byte) (normalizedBackgroundFlag & 0xFF);
         // Bytes 3 and 4 are the false video-dial mode flag used by ZRun's sendVideoFile path.
-        putIntBigEndian(header, 13, updateData.length);
+        putIntLittleEndian(header, 13, updateData.length);
         int crc = crc16Modbus(updateData);
         header[25] = (byte) (crc & 0xFF);
         header[26] = (byte) ((crc >>> 8) & 0xFF);
@@ -46,11 +46,11 @@ public final class QixVideoPackage {
         return result;
     }
 
-    private static void putIntBigEndian(byte[] target, int offset, int value) {
-        target[offset] = (byte) ((value >>> 24) & 0xFF);
-        target[offset + 1] = (byte) ((value >>> 16) & 0xFF);
-        target[offset + 2] = (byte) ((value >>> 8) & 0xFF);
-        target[offset + 3] = (byte) (value & 0xFF);
+    private static void putIntLittleEndian(byte[] target, int offset, int value) {
+        target[offset] = (byte) (value & 0xFF);
+        target[offset + 1] = (byte) ((value >>> 8) & 0xFF);
+        target[offset + 2] = (byte) ((value >>> 16) & 0xFF);
+        target[offset + 3] = (byte) ((value >>> 24) & 0xFF);
     }
 
     private static int crc16Modbus(byte[] data) {
