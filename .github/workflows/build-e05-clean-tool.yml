@@ -66,17 +66,17 @@ jobs:
           gradle --no-daemon :app:assembleDebug --stacktrace
           cd ..
           mkdir -p output
-          cp e05-clean-tool/app/build/outputs/apk/debug/app-debug.apk output/E05-Diagnostic-Clean.apk
-          aapt dump badging output/E05-Diagnostic-Clean.apk | tee output/package-info.txt
-          aapt dump permissions output/E05-Diagnostic-Clean.apk | tee output/permissions.txt
-          apksigner verify --verbose output/E05-Diagnostic-Clean.apk
-          zipalign -c -P 16 -v 4 output/E05-Diagnostic-Clean.apk
-          sha256sum output/E05-Diagnostic-Clean.apk | tee output/SHA256SUMS.txt
+          cp e05-clean-tool/app/build/outputs/apk/debug/app-debug.apk output/E05-Utility.apk
+          aapt dump badging output/E05-Utility.apk | tee output/package-info.txt
+          aapt dump permissions output/E05-Utility.apk | tee output/permissions.txt
+          apksigner verify --verbose output/E05-Utility.apk
+          zipalign -c -P 16 -v 4 output/E05-Utility.apk
+          sha256sum output/E05-Utility.apk | tee output/SHA256SUMS.txt
 
       - name: Verify privacy and security surface
         run: |
           set -euo pipefail
-          apk="output/E05-Diagnostic-Clean.apk"
+          apk="output/E05-Utility.apk"
 
           if grep -E "READ_SMS|RECEIVE_SMS|SEND_SMS|READ_CONTACTS|WRITE_CONTACTS|READ_CALL_LOG|WRITE_CALL_LOG|ANSWER_PHONE_CALLS|READ_PHONE_STATE|READ_PHONE_NUMBERS|SYSTEM_ALERT_WINDOW|AD_ID|ACCESS_ADSERVICES|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|ACCESS_BACKGROUND_LOCATION|RECORD_AUDIO|CAMERA" output/permissions.txt; then
             echo "Unexpected sensitive, advertising, or broad-storage permission found."
@@ -106,9 +106,9 @@ jobs:
       - name: Upload APK and build evidence
         uses: actions/upload-artifact@v4
         with:
-          name: e05-clean-diagnostic-apk
+          name: e05-utility-apk
           path: |
-            output/E05-Diagnostic-Clean.apk
+            output/E05-Utility.apk
             output/package-info.txt
             output/permissions.txt
             output/SHA256SUMS.txt
