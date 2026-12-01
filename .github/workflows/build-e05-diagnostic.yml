@@ -19,18 +19,11 @@ jobs:
       - name: Checkout investigation
         uses: actions/checkout@v4
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          cmdline-tools-version: 11076708
-
       - name: Install Android APK tooling
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y apktool
-          echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
-          sdkmanager "platform-tools" "build-tools;35.0.0"
+          sudo apt-get install -y apktool apksigner zipalign
           apktool --version
           apksigner version
 
