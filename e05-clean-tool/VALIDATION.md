@@ -29,13 +29,13 @@
 
 1. Install the latest APK on the Android phone and grant Bluetooth Scan/Connect permissions.
 2. Connect to the E05 and query video-dial capabilities. Confirm the reported width and height against the actual badge.
-3. Send the Qix bind request. Compare the raw 0x61 response and parsed serial, firmware version, UI version and five function bytes against ZRun's values. Confirm bit 37 selects the same OTA transport as ZRun.
+3. Send the Qix bind request. Compare the raw 0x61 response with ZRun's parsed identity. For protocol values >=29, verify serial bytes 15–16 (little-endian), firmware ASCII bytes 4–13, UI-version ASCII bytes 29–32, and function-config-2 bytes 25–32. Record bit 37, but do not infer the firmware transport from it until the original ZRun path is confirmed.
 4. Upload a small still photo. Verify the resulting BAG/f_*.jpg file and display on the E05.
-5. Upload a short animated GIF. Verify 368 × 368 MJPEG AVI conversion, transfer acknowledgements, resulting BAG media file and playback.
+5. Upload a short animated GIF. Verify 368 × 368 MJPEG AVI conversion, the 27-byte Qix header (payload size little-endian at bytes 13–16), transfer acknowledgements, resulting BAG media file and playback. The DEX-derived Qix transfer responses are C5 = 9 bytes (result 1, window and offset little-endian), C3 = 5 bytes (result 0, acknowledged offset little-endian), and C1 = 1 byte (result 0 means complete).
 6. Run the OTA check. Verify the resolved serial mapping, POST body, response code, returned firmware URL and target version against ZRun 2.9.9.
 7. Download the firmware package. Verify the URL, HTTP status, content type, byte count and SHA-256; export the package for inspection.
-8. Only after package format and model compatibility are confirmed, start the explicitly confirmed firmware update. Maintain stable power and connection.
-9. Verify the update completion response, allow the E05 to reboot, reconnect, and re-read identity to confirm the firmware version changed.
+8. **Do not flash firmware from this build.** The update button is intentionally disabled. The Qix C0–C5 protocol is the media/video-dial transfer path; the separate JieLi OTA transport bridge and downloaded package compatibility still require direct E05 validation.
+9. Once a separately validated firmware transport is implemented, perform a controlled update with stable power, record acknowledgements and errors, allow the E05 to reboot, and re-read identity to verify the firmware version changed.
 
 CI compilation does not validate any of these hardware steps. The bind-response field offsets and firmware transport selection are provisional until checked against the physical E05.
 
