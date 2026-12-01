@@ -46,6 +46,7 @@ jobs:
           set -euo pipefail
           apktool d -f work/zrun-original.apk -o work/decoded
           python3 scripts/inject-e05-bind-diagnostics.py work/decoded
+          sed -n '1138,1148p' work/decoded/smali_classes3/com/qix/library/command/ReceiveCommandParse.smali
           grep -R -n -A8 -B2 'E05DIAG_BIND_RX' work/decoded/smali* >/dev/null
           echo "Verified diagnostic hook in decoded smali."
 
