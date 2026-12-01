@@ -536,3 +536,12 @@ The APK was also re-enumerated directly from the Run #10 artifact:
 - This inventory provides a concrete explanation for much of the APK's large size. It does not mathematically exclude opaque firmware bytes embedded inside a native library or resource blob, but no such payload has been identified.
 
 Next execution target is the user's Ubuntu desktop with KVM acceleration, where ZRun can be launched without the extreme TCG slowdown. The emulator should be given working network access and the first-run consent handled. This can advance static/runtime OTA investigation, but a real E05 BLE bind response still requires the physical badge. No firmware URL or firmware binary was obtained in Run #10.
+
+
+## USB storage and existing Bluetooth snoop (2026-11-30)
+
+The existing `/tmp/e05-bind.snoop` was decoded offline. It shows E05 advertising, connection and GATT discovery, including discovery of the proprietary FD00 service, but no app-level bind exchange, proprietary command/data payload, OTA exchange, or firmware readback. The capture is mixed host traffic and is not a complete OTA session; its original file was not committed because it contains Bluetooth bonding/security material.
+
+USB enumeration exposed a Jieli composite device with mass-storage, USB Audio 1.0, and HID interfaces. The SCSI disk identifies as `BR35 UDISK`, 1.51 MiB, FAT. The host mounted it read-only and removed the mount when the USB device disconnected 7–9 seconds after enumeration. The user observed the drive disappearing when the screen sleeps and staying accessible while tapping the bottom button to keep the screen awake; sleep is the likely trigger, though the exact device mechanism is not confirmed. Some connect attempts also logged USB descriptor error `-71`.
+
+A read-only file-level copy contained six user-uploaded 368 × 368 JPEG/Motion-JPEG AVI display assets (1,415,007 bytes total). These are user media, not firmware. No raw disk image was obtained because `/dev/sdk` was not accessible in the analysis environment. See [USB observations](usb-storage-observations.md). Firmware remains unobtained.
