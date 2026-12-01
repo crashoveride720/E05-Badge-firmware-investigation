@@ -8,6 +8,7 @@ import com.jieli.bluetooth.impl.rcsp.RCSPController;
 import com.jieli.bluetooth.interfaces.bluetooth.BluetoothCallbackImpl;
 import com.jieli.bluetooth.utils.BluetoothUtil;
 import com.jieli.jl_bt_ota.impl.BluetoothOTAManager;
+import com.jieli.jl_bt_ota.impl.RcspAuth;
 import com.jieli.jl_bt_ota.interfaces.IUpgradeCallback;
 import com.jieli.jl_bt_ota.model.BluetoothOTAConfigure;
 import com.jieli.jl_bt_ota.model.base.BaseError;
@@ -82,13 +83,18 @@ public final class E05JieliOtaManager extends BluetoothOTAManager {
         setTargetDevice(device);
         controller.getBtOperation().registerBluetoothCallback(bluetoothCallback);
 
-        BluetoothOTAConfigure configure = BluetoothOTAConfigure.createDefault();
-        configure.setPriority(BluetoothOTAConfigure.PREFER_SPP)
-                .setMtu(com.jieli.jl_bt_ota.constant.BluetoothConstant.BLE_MTU_MIN)
+        // Match the retained ZRun Qix OTAManager constructor:
+        // priority=0, no reconnect, authenticated OTA, MTU=20, no MTU renegotiation,
+        // and no JL server mode. The original manager also sets the RCSP auth timeout.
+        BluetoothOTAConfigure configure = new BluetoothOTAConfigure();
+        configure.setPriority(0)
+                .setMtu(20)
                 .setUseReconnect(false)
-                .setUseAuthDevice(false)
-                .setBleScanMode(2)
+                .setUseAuthDevice(true)
+                .setNeedChangeMtu(false)
+                .setUseJLServer(false)
                 .setFirmwareFilePath(firmwareFilePath);
+        RcspAuth.setAuthTimeout(5000L);
         configure(configure);
 
         if (controller.isDeviceConnected()) {
