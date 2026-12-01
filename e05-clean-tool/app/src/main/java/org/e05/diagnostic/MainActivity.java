@@ -88,6 +88,7 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_GIF = 46;
     private static final int REQ_EXPORT_FIRMWARE = 47;
     private static final int REQ_PICK_VIDEO = 48;
+    private static final int REQ_SAVE_DIAGNOSTICS = 49;
     private static final UUID E05_SERVICE_UUID = UUID.fromString("c2e6fd00-e966-1000-8000-bef9c223df6a");
     private static final UUID E05_WRITE_UUID = UUID.fromString("c2e6fd02-e966-1000-8000-bef9c223df6a");
     private static final UUID E05_NOTIFY_UUID = UUID.fromString("c2e6fd01-e966-1000-8000-bef9c223df6a");
@@ -147,7 +148,17 @@ public class MainActivity extends Activity {
     private BluetoothDevice selected;
     private TextView status;
     private TextView output;
-    private Button scanButton, connectButton, readButton, dumpButton, firmwareButton;
+    private Button scanButton, connectButton, readButton, dumpButton, firmwareButton, diagnosticsExportButton;
+    private boolean rcspConnecting;
+    private final Runnable rcspConnectTimeout = () -> {
+        if (rcspConnecting && !rcspConnected) {
+            rcspConnecting = false;
+            CrashDiagnostics.log("RCSP", "Connection attempt timed out after 25 seconds; device=" + safeSelectedAddress());
+            setStatus("JieLi RCSP did not report a connection within 25 seconds. Export diagnostics for analysis.");
+            append("RCSP connection timeout. The app remains available; no automatic retry was started.");
+            refreshButtons();
+        }
+    };
     private boolean scanning;
     private boolean connected;
     private int readIndex;
@@ -174,6 +185,8 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        CrashDiagnostics.install(getApplicationContext());
+        CrashDiagnostics.log("LIFECYCLE", "MainActivity.onCreate; savedState=" + (state != null));
         buildUi();
         BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
         adapter = manager == null ? null : manager.getAdapter();
@@ -191,6 +204,8 @@ public class MainActivity extends Activity {
     }
 
     private void initializeRcsp() {
+        CrashDiagnostics.log("RCSP", "Initialization requested; sdkAlreadyInitialized=" + RCSPController.isInit());
+        append("Initializing JieLi RCSP SDK...");
         try {
             BluetoothOption option = BluetoothOption.createDefaultOption()
                     .setPriority(BluetoothOption.PREFER_BLE)
@@ -198,16 +213,33 @@ public class MainActivity extends Activity {
                     .setUseDeviceAuth(true)
                     .setMtu(BluetoothConstant.BLE_MTU_MAX)
                     .setBleScanMode(2);
-            if (!RCSPController.isInit()) RCSPController.init(getApplicationContext(), option);
+            CrashDiagnostics.log("RCSP", "Bluetooth options created; BLE mandatory, device auth enabled.");
+            if (!RCSPController.isInit()) {
+                CrashDiagnostics.log("RCSP", "Calling RCSPController.init");
+                RCSPController.init(getApplicationContext(), option);
+                CrashDiagnostics.log("RCSP", "RCSPController.init returned");
+            }
             rcspController = RCSPController.getInstance();
+            if (rcspController == null) throw new IllegalStateException("RCSPController.getInstance() returned null");
+            CrashDiagnostics.log("RCSP", "Controller acquired; registering RCSP event callback");
             rcspController.addBTRcspEventCallback(rcspEventCallback);
+            if (rcspController.getBtOperation() == null) throw new IllegalStateException("JieLi Bluetooth operation is null");
+            CrashDiagnostics.log("RCSP", "Registering Bluetooth callback");
             rcspController.getBtOperation().registerBluetoothCallback(rcspBluetoothCallback);
             JL_Log.setTagPrefix("E05");
-            JL_Log.setLogOutput(line -> trafficRecorder.record("JIE LI SDK", "BIDIRECTIONAL",
-                    "SDK_LOG", null, null, line == null ? null : line.getBytes(StandardCharsets.UTF_8), null, null));
-            append("JieLi RCSP SDK initialized. SDK logs and received BLE data are included in traffic capture.");
-        } catch (Exception e) {
-            append("JieLi RCSP initialization failed: " + e.getMessage());
+            JL_Log.setLogOutput(line -> {
+                String value = line == null ? "" : line;
+                trafficRecorder.record("JIE LI SDK", "BIDIRECTIONAL", "SDK_LOG", null, null,
+                        value.getBytes(StandardCharsets.UTF_8), null, null);
+                if (!value.isEmpty()) CrashDiagnostics.log("JIELI_SDK", value.length() > 3000 ? value.substring(0, 3000) : value);
+            });
+            CrashDiagnostics.log("RCSP", "SDK initialization and callback registration completed");
+            append("JieLi RCSP SDK initialized. Persistent diagnostics and traffic capture are active.");
+        } catch (RuntimeException | LinkageError e) {
+            rcspController = null;
+            CrashDiagnostics.log("RCSP_INIT_FAILURE", "JieLi SDK initialization failed", e);
+            append("JieLi RCSP initialization failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            setStatus("JieLi initialization failed. Export diagnostic log (button 21).");
         }
     }
 
@@ -217,6 +249,12 @@ public class MainActivity extends Activity {
                     device == null ? null : device.getAddress());
             runOnUiThread(() -> {
                 rcspConnected = state == StateCode.CONNECTION_OK;
+                if (rcspConnected) {
+                    rcspConnecting = false;
+                    handler.removeCallbacks(rcspConnectTimeout);
+                }
+                CrashDiagnostics.log("RCSP_CALLBACK", "onConnection state=" + state + ", connected=" + rcspConnected
+                        + ", device=" + (device == null ? "unknown" : device.getAddress()));
                 if (!rcspConnected) {
                     videoDialWidth = 0;
                     videoDialHeight = 0;
@@ -265,6 +303,12 @@ public class MainActivity extends Activity {
     };
 
     private void connectRcsp() {
+        CrashDiagnostics.log("RCSP", "Button 10 pressed; selected=" + safeSelectedAddress()
+                + ", connected=" + rcspConnected + ", connecting=" + rcspConnecting);
+        if (rcspConnecting) {
+            setStatus("JieLi RCSP connection is already in progress.");
+            return;
+        }
         if (!hasBluetoothPermissions()) {
             requestBluetoothPermissions();
             return;
@@ -296,12 +340,28 @@ public class MainActivity extends Activity {
             videoDialBackgroundState = 0;
             refreshButtons();
             setStatus("Connecting through JieLi RCSP...");
+            rcspConnecting = true;
+            refreshButtons();
+            CrashDiagnostics.log("RCSP", "Calling connectDevice; protocol=BLE; device=" + safeSelectedAddress());
             trafficRecorder.record("JIE LI RCSP", "PHONE_TO_BADGE", "CONNECT_REQUEST",
                     null, null, null, null, selected.getAddress());
             rcspController.connectDevice(selected, BluetoothConstant.PROTOCOL_TYPE_BLE);
-        } catch (Exception e) {
-            setStatus("RCSP connect failed: " + e.getMessage());
+            CrashDiagnostics.log("RCSP", "connectDevice returned without synchronous exception");
+            handler.removeCallbacks(rcspConnectTimeout);
+            handler.postDelayed(rcspConnectTimeout, 25000);
+        } catch (RuntimeException | LinkageError e) {
+            rcspConnecting = false;
+            handler.removeCallbacks(rcspConnectTimeout);
+            CrashDiagnostics.log("RCSP_CONNECT_FAILURE", "JieLi connectDevice failed", e);
+            setStatus("RCSP connect failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            append("Connection request failed. Diagnostic details were saved locally.");
+            refreshButtons();
         }
+    }
+
+    private String safeSelectedAddress() {
+        try { return selected == null ? "none" : selected.getAddress(); }
+        catch (SecurityException e) { return "permission-denied"; }
     }
 
     private void sendBindRequest() {
@@ -1159,6 +1219,7 @@ public class MainActivity extends Activity {
         trafficToggleButton = addButton(root, "8. Start traffic capture");
         trafficSaveButton = addButton(root, "9. Save traffic capture (.json)");
         rcspConnectButton = addButton(root, "10. Connect using JieLi RCSP");
+        diagnosticsExportButton = addButton(root, "21. Export diagnostic log (.txt)");
         photoUploadButton = addButton(root, "11. Upload photo(s) to E05");
         a2dProbeButton = addButton(root, "12. Query E05 display size (A2D)");
         videoInfoButton = addButton(root, "13. Query video-dial capabilities");
@@ -1179,6 +1240,7 @@ public class MainActivity extends Activity {
         trafficToggleButton.setOnClickListener(v -> toggleTrafficCapture());
         trafficSaveButton.setOnClickListener(v -> saveTrafficCapture());
         rcspConnectButton.setOnClickListener(v -> connectRcsp());
+        diagnosticsExportButton.setOnClickListener(v -> exportDiagnostics());
         photoUploadButton.setOnClickListener(v -> choosePhoto());
         a2dProbeButton.setOnClickListener(v -> queryPictureSize());
         videoInfoButton.setOnClickListener(v -> queryVideoDialInfo());
@@ -1227,9 +1289,11 @@ public class MainActivity extends Activity {
         trafficToggleButton.setText(trafficRecorder.isEnabled() ? "8. Stop traffic capture" : "8. Start traffic capture");
         trafficSaveButton.setEnabled(trafficRecorder.size() > 0);
         if (rcspConnectButton != null) {
-            rcspConnectButton.setEnabled(selected != null && !rcspConnected && !connected);
-            rcspConnectButton.setText(rcspConnected ? "10. JieLi RCSP connected" : "10. Connect using JieLi RCSP");
+            rcspConnectButton.setEnabled(selected != null && !rcspConnected && !rcspConnecting && !connected);
+            rcspConnectButton.setText(rcspConnected ? "10. JieLi RCSP connected"
+                    : (rcspConnecting ? "10. Connecting to E05..." : "10. Connect using JieLi RCSP"));
         }
+        if (diagnosticsExportButton != null) diagnosticsExportButton.setEnabled(true);
         if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive
                 && !photoPreparationActive && !gifTransferActive && !firmwareUpdateActive);
         if (a2dProbeButton != null) a2dProbeButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive && !firmwareUpdateActive);
@@ -1727,6 +1791,15 @@ public class MainActivity extends Activity {
         refreshButtons();
     }
 
+    private void exportDiagnostics() {
+        CrashDiagnostics.log("EXPORT", "User requested diagnostic log export");
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TITLE, "E05-diagnostics.txt");
+        startActivityForResult(intent, REQ_SAVE_DIAGNOSTICS);
+    }
+
     private void saveTrafficCapture() {
         if (trafficRecorder.size() == 0) { toast("No traffic events captured yet."); return; }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
@@ -1799,6 +1872,15 @@ public class MainActivity extends Activity {
         }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
+        if (requestCode == REQ_SAVE_DIAGNOSTICS) {
+            try {
+                CrashDiagnostics.copyTo(this, uri);
+                toast("Persistent E05 diagnostic log exported.");
+            } catch (Exception e) {
+                toast("Diagnostic export failed: " + e.getMessage());
+            }
+            return;
+        }
         try (OutputStream stream = getContentResolver().openOutputStream(uri)) {
             if (stream == null) throw new IllegalStateException("Could not open destination.");
             if (requestCode == REQ_SAVE_TRAFFIC) {
@@ -1843,7 +1925,19 @@ public class MainActivity extends Activity {
         Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
 
+    @Override protected void onPause() {
+        CrashDiagnostics.log("LIFECYCLE", "MainActivity.onPause; rcspConnected=" + rcspConnected + ", rcspConnecting=" + rcspConnecting);
+        super.onPause();
+    }
+
+    @Override protected void onStop() {
+        CrashDiagnostics.log("LIFECYCLE", "MainActivity.onStop; rcspConnected=" + rcspConnected + ", rcspConnecting=" + rcspConnecting);
+        super.onStop();
+    }
+
     @Override protected void onDestroy() {
+        CrashDiagnostics.log("LIFECYCLE", "MainActivity.onDestroy; changingConfigurations=" + isChangingConfigurations());
+        handler.removeCallbacks(rcspConnectTimeout);
         super.onDestroy();
         try { if (scanner != null && scanning) scanner.stopScan(scanCallback); } catch (Exception ignored) {}
         try { if (gatt != null) gatt.close(); } catch (Exception ignored) {}
