@@ -108,13 +108,15 @@ public class MainActivity extends Activity {
     private Button usbInspectButton, usbExportButton;
     private Button trafficToggleButton, trafficSaveButton;
     private Button rcspConnectButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton, bindButton;
-    private Button otaCheckButton, firmwareDownloadButton, firmwareExportButton;
+    private Button otaCheckButton, firmwareDownloadButton, firmwareExportButton, firmwareUpdateButton;
     private int a2dSequence;
     private int videoDialWidth;
     private int videoDialHeight;
     private int videoDialBackgroundSupport;
     private int videoDialBackgroundState;
     private boolean gifTransferActive;
+    private boolean firmwareUpdateActive;
+    private E05JieliOtaManager jieliOtaManager;
     private int deviceSerialNumber;
     private int devicePlatform;
     private byte[] deviceFunctionBytes = new byte[0];
@@ -405,6 +407,195 @@ public class MainActivity extends Activity {
                 | (data[offset + 3] & 0xFF);
     }
 
+    private String firmwareExtensionFromUrl(String downloadUrl) {
+        try {
+            String path = new java.net.URL(downloadUrl).getPath();
+            int dot = path.lastIndexOf('.');
+            if (dot >= 0 && dot < path.length() - 1) {
+                String extension = path.substring(dot).toLowerCase(Locale.US);
+                if (extension.matches("\\.(ufw|bfu|bin|fw|img)")) return extension;
+            }
+        } catch (Exception ignored) { }
+        return ".bin";
+    }
+
+    private void confirmFirmwareUpdate() {
+        if (firmwareDownloadResult == null || firmwareDownloadResult.file == null
+                || !firmwareDownloadResult.file.isFile()) {
+            setStatus("Download the firmware package first.");
+            return;
+        }
+        String path = deviceFunctionBit37 ? "JieLi Bluetooth OTA" : "Qix A2D UpdateManager";
+        String targetVersion = otaCheckResult == null ? "unknown" : otaCheckResult.upgradeVersion;
+        String message = "Device serial: " + Integer.toUnsignedString(deviceSerialNumber)
+                + "\nCurrent firmware: " + deviceFirmwareVersion
+                + "\nTarget firmware: " + targetVersion
+                + "\nTransport: " + path
+                + "\nPackage size: " + firmwareDownloadResult.bytes + " bytes"
+                + "\nSHA-256: " + firmwareDownloadResult.sha256
+                + "\n\nDo not disconnect or power off the E05 during the update.";
+        new AlertDialog.Builder(this)
+                .setTitle("Start E05 firmware update?")
+                .setMessage(message)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Start update", (dialog, which) -> startFirmwareUpdate())
+                .show();
+    }
+
+    private void startFirmwareUpdate() {
+        if (firmwareDownloadResult == null || firmwareDownloadResult.file == null
+                || !firmwareDownloadResult.file.isFile() || selected == null || !rcspConnected) {
+            setStatus("Firmware package or E05 connection is unavailable.");
+            return;
+        }
+        if (deviceFunctionBytes.length != 5 || deviceSerialNumber == 0) {
+            setStatus("E05 identity/function flags are incomplete. Firmware update blocked.");
+            return;
+        }
+        if (deviceFunctionBit37) {
+            startJieliFirmwareUpdate();
+        } else {
+            startQixFirmwareUpdate();
+        }
+    }
+
+    private void startJieliFirmwareUpdate() {
+        firmwareUpdateActive = true;
+        refreshButtons();
+        setStatus("Starting JieLi OTA using the downloaded firmware package...");
+        try {
+            jieliOtaManager = new E05JieliOtaManager(this, selected,
+                    firmwareDownloadResult.file.getAbsolutePath(), new E05JieliOtaManager.Listener() {
+                @Override public void onStart() {
+                    trafficRecorder.record("JIELI_OTA", "PHONE_TO_BADGE", "OTA_START",
+                            E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), null, null,
+                            firmwareDownloadResult.file.getName());
+                    runOnUiThread(() -> setStatus("JieLi OTA started."));
+                }
+
+                @Override public void onNeedReconnect(String sourceAddress, boolean needReconnect) {
+                    trafficRecorder.record("JIELI_OTA", "LOCAL", "OTA_RECONNECT_REQUEST",
+                            null, null, null, null, "source=" + sourceAddress + ", required=" + needReconnect);
+                    runOnUiThread(() -> setStatus("JieLi OTA requested reconnect: " + needReconnect));
+                }
+
+                @Override public void onProgress(int percent, float speed) {
+                    trafficRecorder.record("JIELI_OTA", "PHONE_TO_BADGE", "OTA_PROGRESS",
+                            E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), null, percent,
+                            "speed=" + speed);
+                    runOnUiThread(() -> setStatus("JieLi firmware update: " + percent + "%"));
+                }
+
+                @Override public void onComplete() {
+                    runOnUiThread(() -> {
+                        firmwareUpdateActive = false;
+                        releaseJieliOtaManager();
+                        trafficRecorder.record("JIELI_OTA", "BADGE_TO_PHONE", "OTA_COMPLETE",
+                                E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), null, 100, null);
+                        setStatus("JieLi firmware update completed. Reconnect and read E05 identity again.");
+                        refreshButtons();
+                    });
+                }
+
+                @Override public void onCancelled() {
+                    runOnUiThread(() -> {
+                        firmwareUpdateActive = false;
+                        releaseJieliOtaManager();
+                        setStatus("JieLi firmware update cancelled.");
+                        refreshButtons();
+                    });
+                }
+
+                @Override public void onError(String message) {
+                    runOnUiThread(() -> {
+                        firmwareUpdateActive = false;
+                        releaseJieliOtaManager();
+                        trafficRecorder.record("JIELI_OTA", "LOCAL", "OTA_ERROR",
+                                null, null, null, null, message);
+                        setStatus("JieLi firmware update failed: " + message);
+                        refreshButtons();
+                    });
+                }
+            });
+            jieliOtaManager.start();
+        } catch (Exception e) {
+            firmwareUpdateActive = false;
+            releaseJieliOtaManager();
+            setStatus("Cannot start JieLi OTA: " + e.getMessage());
+            refreshButtons();
+        }
+    }
+
+    private void startQixFirmwareUpdate() {
+        firmwareUpdateActive = true;
+        refreshButtons();
+        setStatus("Validating Qix A2D firmware package...");
+        new Thread(() -> {
+            try {
+                byte[] packageBytes = java.nio.file.Files.readAllBytes(firmwareDownloadResult.file.toPath());
+                if (packageBytes.length <= QixVideoPackage.FILE_HEADER_LENGTH
+                        || (packageBytes[0] & 0xFF) != 0xBC || (packageBytes[1] & 0xFF) != 0xAF) {
+                    throw new IllegalStateException("Downloaded file does not have the Qix 0xBCAF update header. Flashing blocked.");
+                }
+                runOnUiThread(() -> {
+                    append("Qix firmware package validated: " + packageBytes.length + " bytes, header=BC AF.");
+                    qixVideoTransfer = new QixA2dVideoTransfer(this::sendA2dFrame,
+                            new QixA2dVideoTransfer.Listener() {
+                        @Override public void onProgress(int percent, int acknowledgedBytes, int totalBytes) {
+                            trafficRecorder.record("QIX_A2D_FIRMWARE", "PHONE_TO_BADGE", "TRANSFER_PROGRESS",
+                                    E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), null, percent,
+                                    acknowledgedBytes + "/" + totalBytes);
+                            runOnUiThread(() -> setStatus("Qix firmware update: " + percent + "%"));
+                        }
+
+                        @Override public void onComplete() {
+                            runOnUiThread(() -> {
+                                firmwareUpdateActive = false;
+                                qixVideoTransfer = null;
+                                trafficRecorder.record("QIX_A2D_FIRMWARE", "BADGE_TO_PHONE", "TRANSFER_COMPLETE",
+                                        E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), null, 100, null);
+                                setStatus("Qix firmware update completed. E05 may reboot; reconnect and read identity.");
+                                refreshButtons();
+                            });
+                        }
+
+                        @Override public void onError(String message) {
+                            runOnUiThread(() -> {
+                                firmwareUpdateActive = false;
+                                qixVideoTransfer = null;
+                                trafficRecorder.record("QIX_A2D_FIRMWARE", "LOCAL", "TRANSFER_ERROR",
+                                        null, null, null, null, message);
+                                setStatus("Qix firmware update failed: " + message);
+                                refreshButtons();
+                            });
+                        }
+                    });
+                    trafficRecorder.record("QIX_A2D_FIRMWARE", "PHONE_TO_BADGE", "TRANSFER_START",
+                            E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), null, null,
+                            "file=" + firmwareDownloadResult.file.getName() + ", bytes=" + packageBytes.length);
+                    if (!qixVideoTransfer.start(packageBytes)) {
+                        firmwareUpdateActive = false;
+                        qixVideoTransfer = null;
+                        refreshButtons();
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    firmwareUpdateActive = false;
+                    setStatus("Qix firmware package validation failed: " + e.getMessage());
+                    refreshButtons();
+                });
+            }
+        }, "E05-Qix-Firmware").start();
+    }
+
+    private void releaseJieliOtaManager() {
+        if (jieliOtaManager != null) {
+            try { jieliOtaManager.release(); } catch (Exception ignored) { }
+            jieliOtaManager = null;
+        }
+    }
+
     private void checkFirmwareUpdate() {
         if (deviceSerialNumber == 0 || deviceFirmwareVersion == null || deviceFirmwareVersion.isEmpty()) {
             setStatus("Read E05 identity first (button 15).");
@@ -455,7 +646,8 @@ public class MainActivity extends Activity {
         setStatus("Downloading firmware package from the OTA server...");
         String targetVersion = otaCheckResult.upgradeVersion == null
                 ? "unknown" : otaCheckResult.upgradeVersion.replaceAll("[^A-Za-z0-9._-]", "_");
-        File destination = new File(getCacheDir(), "e05-firmware-" + targetVersion + ".bin");
+        String extension = firmwareExtensionFromUrl(otaCheckResult.downloadAddress);
+        File destination = new File(getCacheDir(), "e05-firmware-" + targetVersion + extension);
         String downloadUrl = otaCheckResult.downloadAddress;
         new Thread(() -> {
             try {
@@ -945,6 +1137,7 @@ public class MainActivity extends Activity {
         otaCheckButton = addButton(root, "16. Check for firmware update");
         firmwareDownloadButton = addButton(root, "17. Download firmware package");
         firmwareExportButton = addButton(root, "18. Export downloaded firmware package");
+        firmwareUpdateButton = addButton(root, "19. Start firmware update");
         scanButton.setOnClickListener(v -> startScan());
         connectButton.setOnClickListener(v -> connectSelected());
         readButton.setOnClickListener(v -> readDeviceInformation());
@@ -963,6 +1156,7 @@ public class MainActivity extends Activity {
         otaCheckButton.setOnClickListener(v -> checkFirmwareUpdate());
         firmwareDownloadButton.setOnClickListener(v -> downloadFirmwarePackage());
         firmwareExportButton.setOnClickListener(v -> exportFirmwarePackage());
+        firmwareUpdateButton.setOnClickListener(v -> confirmFirmwareUpdate());
         ScrollView scroll = new ScrollView(this);
         output = new TextView(this);
         output.setTextSize(13);
@@ -1004,18 +1198,24 @@ public class MainActivity extends Activity {
             rcspConnectButton.setEnabled(selected != null && !rcspConnected && !connected);
             rcspConnectButton.setText(rcspConnected ? "10. JieLi RCSP connected" : "10. Connect using JieLi RCSP");
         }
-        if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive);
-        if (a2dProbeButton != null) a2dProbeButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive);
-        if (videoInfoButton != null) videoInfoButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive);
+        if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive
+                && !gifTransferActive && !firmwareUpdateActive);
+        if (a2dProbeButton != null) a2dProbeButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive && !firmwareUpdateActive);
+        if (videoInfoButton != null) videoInfoButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive && !firmwareUpdateActive);
         if (gifUploadButton != null) gifUploadButton.setEnabled(rcspConnected && !gifTransferActive
-                && !photoTransferActive && videoDialWidth > 0 && videoDialHeight > 0);
-        if (bindButton != null) bindButton.setEnabled(rcspConnected && !gifTransferActive && !photoTransferActive);
+                && !photoTransferActive && !firmwareUpdateActive && videoDialWidth > 0 && videoDialHeight > 0);
+        if (bindButton != null) bindButton.setEnabled(rcspConnected && !gifTransferActive && !photoTransferActive && !firmwareUpdateActive);
         if (otaCheckButton != null) otaCheckButton.setEnabled(rcspConnected && deviceSerialNumber != 0
-                && !deviceFirmwareVersion.isEmpty() && !gifTransferActive && !photoTransferActive);
+                && !deviceFirmwareVersion.isEmpty() && !gifTransferActive && !photoTransferActive && !firmwareUpdateActive);
         if (firmwareDownloadButton != null) firmwareDownloadButton.setEnabled(
                 otaCheckResult != null && otaCheckResult.hasDownload() && firmwareDownloadResult == null);
         if (firmwareExportButton != null) firmwareExportButton.setEnabled(
                 firmwareDownloadResult != null && firmwareDownloadResult.file != null
+                        && firmwareDownloadResult.file.isFile());
+        if (firmwareUpdateButton != null) firmwareUpdateButton.setEnabled(
+                rcspConnected && !firmwareUpdateActive && !gifTransferActive && !photoTransferActive
+                        && deviceSerialNumber != 0 && deviceFunctionBytes.length == 5
+                        && firmwareDownloadResult != null && firmwareDownloadResult.file != null
                         && firmwareDownloadResult.file.isFile());
     }
 
@@ -1612,6 +1812,7 @@ public class MainActivity extends Activity {
             try { rcspController.removeBTRcspEventCallback(rcspEventCallback); } catch (Exception ignored) {}
             try { rcspController.getBtOperation().unregisterBluetoothCallback(rcspBluetoothCallback); } catch (Exception ignored) {}
             try { if (qixVideoTransfer != null) qixVideoTransfer.cancel(); } catch (Exception ignored) {}
+            releaseJieliOtaManager();
             try { if (rcspConnected && selected != null) rcspController.disconnectDevice(selected); } catch (Exception ignored) {}
         }
     }
