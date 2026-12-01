@@ -1,4 +1,5 @@
 name: Build clean E05 Diagnostic APK
+# Re-run after fixing Java lambda capture in MainActivity.
 
 on:
   push:
