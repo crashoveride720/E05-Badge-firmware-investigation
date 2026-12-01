@@ -1,4 +1,4 @@
-# E05 Diagnostic — clean native Android utility
+# E05 Utility — privacy-focused native Android badge app
 
 This is a standalone Android application. It does not reuse the ZRun APK's DEX code or bundle its advertising, analytics, navigation, social, SMS, or contact features.
 
