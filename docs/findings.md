@@ -615,3 +615,46 @@ The retained ZRun 2.9.9 APK was inspected at the DEX method/code level. These ar
 - Firmware flashing is confirmation-gated. If function bit 37 is set, the app uses the official JieLi OTA manager wired to the active RCSPController connection. Otherwise it uses the Qix A2D transfer state machine, after checking for the `BC AF` file header.
 - These paths compile, but hardware operation remains unverified. Confirm bind-response parsing, OTA model resolution, firmware package format, media upload results, and actual update completion on the physical E05 before treating the app as a proven replacement for ZRun.
 - Traffic capture records this app's GATT writes and notifications plus OTA HTTP transactions. It does not capture the separate ZRun app's traffic or raw Bluetooth link-layer frames.
+
+
+## 2026-12-01 implementation correction — DEX-level protocol details
+
+This section supersedes earlier provisional descriptions where the current implementation has since been corrected.
+
+### Qix video-dial transfer (GIF/media only)
+
+The original Qix `UpdateManager` methods in the retained ZRun DEX establish these details:
+
+- `getFlagStatus(boolean)` sets the 4-bit sequence in bits 3–6, the single-frame marker in bit 7, and fixed low bits `0x03`. The clean app now emits `(sequence << 3) | (singlePacket ? 0x80 : 0) | 0x03`.
+- The 27-byte update header stores the data length at bytes 13–16. ZRun's `TypeConversion.bytes2Int` is little-endian; the clean app now writes this field little-endian.
+- C5 / `responseUpdateRequest` requires a 9-byte payload: result byte `1`, then 32-bit little-endian send window and offset.
+- C3 / `responseUpdateData` requires a 5-byte payload: result byte `0`, then 32-bit little-endian acknowledged offset.
+- C1 / `responseUpdateResult` requires a one-byte payload; result `0` means completion.
+- C2 data payloads contain 32-bit little-endian chunk length, 32-bit little-endian offset, and the data bytes. C4 is the cancel command.
+
+The clean app's GIF transfer state machine was corrected to these response sizes, result values, endianness, and flags. This sequence is the Qix video-dial media-transfer protocol. It is **not** evidence of a firmware-flashing protocol.
+
+### Qix bind response and OTA model resolution
+
+The bind parser in the original APK establishes these offsets for the newer pact layouts:
+
+- byte 0: bind state;
+- bytes 1–3: pact version ASCII;
+- bytes 4–13: firmware version ASCII;
+- byte 14: platform;
+- bytes 15–16: serial number, little-endian for pact values >=26;
+- bytes 25–32: function-config-2 field;
+- bytes 29–32: UI-version ASCII for pact values >=29.
+
+The clean app now uses those DEX-derived offsets. Its bit-37 display is interpreted as bit 37 of the eight-byte function-config-2 field (byte index 4, bit 5, under the little-endian interpretation). This still requires comparison with a real E05 0x61 response before it can be used to select any firmware transport.
+
+The model remapping data class in the APK has the fields `curSerial`, `newSerial`, `updateMode`, and `version`. The resolver method used for OTA model selection matches `curSerial` against the device serial and `updateMode` against `"1"`, then returns `newSerial` (last matching item wins). The bundled JSON represents these fields as `cur_serial`, `new_serial`, `update_mode`, and `version`. The `version` field is not the second argument to this model resolver.
+
+### OTA check/download and flashing boundary
+
+- The clean app uses the bundled `qxOtaConfig.json` as fallback, maps the serial using `cur_serial + update_mode=1 -> new_serial`, and reproduces the observed POST body keys `model`, `type=OTA`, `version`, and `appversion=2.9.9` at the original ZRun endpoint.
+- HTTP config fetch, OTA check request/response, firmware download URL, final redirect URL, response headers/status, file size, and SHA-256 are recorded. The downloaded binary can be exported separately from the JSON traffic log.
+- The current app intentionally disables firmware flashing. The retained APK contains a separate JieLi OTA command/transport family (`CMD_OTA_*`, `BleUpgradeChannel`, and the OTA manager), but the clean app's JieLi transport bridge and firmware package compatibility have not been verified on the physical E05.
+- The Qix C0–C5 transfer manager is retained only for video-dial media upload. It must not be selected as a firmware update transport.
+
+No live E05 bind response, successful OTA server response, firmware URL, firmware binary, or firmware flash has yet been verified. CI success only proves that the APK compiles and passes the configured static permission checks.
