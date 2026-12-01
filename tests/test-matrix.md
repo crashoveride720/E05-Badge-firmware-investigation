@@ -45,22 +45,40 @@ For a returned download URL:
 
 No flashing or BLE writes are part of this workflow.
 
-## Priority 5 — Port media transfer with transaction recording
+## Media transfer and OTA workflows — implemented; hardware verification pending
 
-1. Trace the ZRun app-side `sendDialFile` / `sendFileWithPreflight` / `sendPhotoFile` call paths to the JieLi RCSP file-transfer API.
-2. Identify which path is used for E05 photo/GIF upload and establish the actual media container, dimensions, naming rules, transfer mode, and destination directory.
-3. Trace the RCSP request/response packet formats and transfer state sequence from the bundled SDK code. Do not infer a command from a string name alone.
-4. Implement a media picker and file validation in the clean app, then route every outbound command and inbound acknowledgement through the traffic recorder.
-5. Compare the uploaded file with the USB-visible file after upload using filename, size, and SHA-256.
+### Still-photo upload
+1. Connect the physical E05 through the clean app's JieLi RCSP path.
+2. Confirm the internal flash storage target is online.
+3. Upload a 368 × 368 still image.
+4. Verify the new BAG/f_*.jpg file on the E05 USB volume and confirm it displays.
+5. Compare filename, size and SHA-256; export the traffic JSON.
 
-## Priority 6 — OTA check and update transaction capture
+### GIF/video-dial upload
+1. Query video-dial capabilities and confirm the reported display dimensions.
+2. Select a short animated GIF (initial test: 1–2 seconds).
+3. Verify conversion to 368 × 368 MJPEG AVI at 12 fps.
+4. Transfer using Qix A2D; capture every outgoing 20-byte fragment and incoming response.
+5. Verify the uploaded AVI appears on the E05 and plays correctly.
+6. Compare the exported file with the locally generated AVI and retain the traffic JSON.
 
-1. Capture the E05 bind-confirmation response and extract the actual adaptation serial, firmware version, and UI version from the vendor response; do not substitute the Generic Device Information serial.
-2. Trace the exact OTA preflight, `OtaConfigResolver`, `OTACheckManager`, and HTTP interceptor/header path in the retained APK.
-3. Wire the HTTP recorder into the OTA check client to save the exact request URL, method, redacted headers, body, response status, headers, and body.
-4. If the server returns a firmware URL, record redirect/final URL, byte count, SHA-256, and file identification.
-5. Trace the OTA BLE transaction and record every command, block offset, acknowledgement, checksum, and final device status.
-6. Keep firmware transfer disabled until the image is verified as E05-compatible and the update protocol is validated. No automatic update.
+### OTA identity, check and download
+1. Send the Qix bind request and capture the raw 0x61 response.
+2. Compare the clean-app serial, firmware version, UI version and function bytes with ZRun's parsed values. Confirm the bit-37 OTA transport selection.
+3. Verify the resolved model against the online/fallback qxOtaConfig mapping.
+4. Check the update endpoint request fields and response against ZRun 2.9.9.
+5. If a firmware URL is returned, download the package and record the final URL, HTTP status, content type, byte count and SHA-256.
+6. Export the firmware package and inspect its format before flashing.
+
+### Firmware update
+1. Confirm the downloaded image is for the E05 serial/model and target firmware version.
+2. Confirm the update path selected from the actual function-byte bit 37 matches ZRun.
+3. Use a stable power source and keep the E05 connected.
+4. Start the update only after explicit confirmation.
+5. Record all BLE writes, notifications, progress, acknowledgements, errors and final result.
+6. After reboot, reconnect and re-read the bind identity to verify the firmware version changed as expected.
+
+Do not count CI compilation as hardware validation. Do not claim a successful photo/GIF upload or firmware update until the physical E05 completes the corresponding test.
 
 ## Previously failed tests
 
