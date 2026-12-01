@@ -92,8 +92,8 @@ public final class UsbMassStorageReader {
             if (reader == null) throw new IllegalStateException("No USB Mass Storage Bulk-Only interface found.");
             reader.command(new byte[]{0x00,0,0,0,0,0}, 0); // TEST UNIT READY
             byte[] cap = reader.command(new byte[]{0x25,0,0,0,0,0,0,0,0,0}, 8);
-            long lastLba = u32(cap, 0);
-            long blockSize = u32(cap, 4);
+            long lastLba = u32be(cap, 0);
+            long blockSize = u32be(cap, 4);
             if (blockSize < 512 || blockSize > 4096 || lastLba < 1) throw new IllegalStateException("Unsupported USB media geometry: " + blockSize + " byte sectors.");
             long sectors = lastLba + 1;
             long bytes = sectors * blockSize;
@@ -158,7 +158,8 @@ public final class UsbMassStorageReader {
     private static long u32(byte[] b, int o) {
         return ((long)b[o]&255) | (((long)b[o+1]&255)<<8) | (((long)b[o+2]&255)<<16) | (((long)b[o+3]&255)<<24);
     }
-    private static int u16(byte[] b, int o) { return (b[o]&255) | ((b[o+1]&255)<<8); }\n    private static long u32be(byte[] b, int o) { return (((long)b[o]&255)<<24) | (((long)b[o+1]&255)<<16) | (((long)b[o+2]&255)<<8) | ((long)b[o+3]&255); }
+    private static int u16(byte[] b, int o) { return (b[o]&255) | ((b[o+1]&255)<<8); }
+    private static long u32be(byte[] b, int o) { return (((long)b[o]&255)<<24) | (((long)b[o+1]&255)<<16) | (((long)b[o+2]&255)<<8) | ((long)b[o+3]&255); }
     private static String hex(byte[] b) {
         StringBuilder s=new StringBuilder(); for(byte v:b) s.append(String.format(Locale.US,"%02x",v&255)); return s.toString();
     }
