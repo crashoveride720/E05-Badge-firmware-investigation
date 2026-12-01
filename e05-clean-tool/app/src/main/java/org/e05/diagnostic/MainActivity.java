@@ -204,9 +204,11 @@ public class MainActivity extends Activity {
     }
 
     private void initializeRcsp() {
-        CrashDiagnostics.log("RCSP", "Initialization requested; sdkAlreadyInitialized=" + RCSPController.isInit());
+        CrashDiagnostics.log("RCSP", "Initialization requested");
         append("Initializing JieLi RCSP SDK...");
         try {
+            boolean sdkAlreadyInitialized = RCSPController.isInit();
+            CrashDiagnostics.log("RCSP", "SDK already initialized=" + sdkAlreadyInitialized);
             BluetoothOption option = BluetoothOption.createDefaultOption()
                     .setPriority(BluetoothOption.PREFER_BLE)
                     .setMandatoryUseBLE(true)
