@@ -614,7 +614,9 @@ public class MainActivity extends Activity {
                     firmwareDownloadResult = null;
                     append("OTA check request: " + result.requestJson);
                     append("OTA check response: code=" + result.responseCode + ", message=" + result.message
-                            + ", model=" + result.resolvedModel + ", current=" + result.firmwareVersion);
+                            + ", model=" + result.resolvedModel
+                            + ", mapping_applied=" + result.mappingApplied
+                            + ", current=" + result.firmwareVersion);
                     if (result.hasDownload()) {
                         append("Firmware available: " + result.upgradeTitle
                                 + ", target=" + result.upgradeVersion
@@ -658,6 +660,7 @@ public class MainActivity extends Activity {
                     append("Firmware package downloaded: " + result.bytes + " bytes"
                             + ", SHA-256=" + result.sha256
                             + ", content-type=" + result.contentType
+                            + ", final-url=" + result.finalUrl
                             + ", cache-file=" + result.file.getAbsolutePath());
                     setStatus("Firmware package downloaded and recorded. Flashing remains locked pending package and transport validation.");
                     refreshButtons();
