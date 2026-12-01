@@ -194,6 +194,15 @@ public class MainActivity extends Activity {
                     device == null ? null : device.getAddress());
             runOnUiThread(() -> {
                 rcspConnected = state == StateCode.CONNECTION_OK;
+                if (!rcspConnected) {
+                    videoDialWidth = 0;
+                    videoDialHeight = 0;
+                    videoDialBackgroundSupport = 0;
+                    videoDialBackgroundState = 0;
+                    a2dRxPending = new byte[0];
+                    a2dWriteQueue.clear();
+                    a2dWriteQueueActive = false;
+                }
                 setStatus(rcspConnected ? "JieLi RCSP connected. Internal storage is available for upload."
                         : "JieLi RCSP connection state: " + state);
                 append("RCSP connection state=" + state + (device == null ? "" : " device=" + device.getAddress()));
@@ -249,6 +258,14 @@ public class MainActivity extends Activity {
                 connected = false;
             }
             rcspConnected = false;
+            a2dSequence = 0;
+            a2dRxPending = new byte[0];
+            a2dWriteQueue.clear();
+            a2dWriteQueueActive = false;
+            videoDialWidth = 0;
+            videoDialHeight = 0;
+            videoDialBackgroundSupport = 0;
+            videoDialBackgroundState = 0;
             refreshButtons();
             setStatus("Connecting through JieLi RCSP...");
             trafficRecorder.record("JIE LI RCSP", "PHONE_TO_BADGE", "CONNECT_REQUEST",
@@ -608,8 +625,7 @@ public class MainActivity extends Activity {
         byte[] frame = buildA2dFrame(0xDA, new byte[0], false);
         trafficRecorder.record("QIX_A2D", "PHONE_TO_BADGE", "QUERY_PICTURE_SIZE",
                 E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), frame, null, selected.getAddress());
-        boolean queued = rcspController.getBtOperation().writeDataToBLEDevice(
-                selected, E05_SERVICE_UUID, E05_WRITE_UUID, frame);
+        boolean queued = sendA2dFrame(frame);
         append("A2D picture-size query " + (queued ? "queued" : "rejected")
                 + ": " + bytesToHex(frame));
         setStatus(queued ? "Display-size query sent; waiting for E05 response."
