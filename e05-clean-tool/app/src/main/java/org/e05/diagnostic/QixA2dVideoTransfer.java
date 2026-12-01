@@ -52,43 +52,56 @@ public final class QixA2dVideoTransfer {
 
     public synchronized void onResponse(int command, byte[] payload) {
         if (!active || payload == null) return;
-        if (command == 0xC5) { // Device requests a transfer window.
-            if (payload.length < 8) {
-                fail("E05 returned a short video-transfer window request.");
+        if (command == 0xC5) { // responseUpdateRequest: status + 32-bit window + 32-bit offset.
+            if (payload.length != 9) {
+                fail("E05 returned a video-transfer window response of "
+                        + payload.length + " bytes; the vendor parser requires 9.");
                 return;
             }
-            allowSendLength = readIntBigEndian(payload, 0);
-            offsetPosition = readIntBigEndian(payload, 4);
+            int result = payload[0] & 0xFF;
+            if (result != 1) {
+                fail("E05 rejected the video-transfer request (C5 result=" + result + ").");
+                return;
+            }
+            allowSendLength = readIntBigEndian(payload, 1);
+            offsetPosition = readIntBigEndian(payload, 5);
             if (allowSendLength <= 0 || allowSendLength > 65536
-                    || offsetPosition < 0 || offsetPosition > updateData.length) {
+                    || offsetPosition < 0 || offsetPosition >= updateData.length) {
                 fail("E05 returned invalid transfer window values: window="
                         + allowSendLength + ", offset=" + offsetPosition);
                 return;
             }
-            if (offsetPosition == updateData.length) {
-                reportProgress(offsetPosition);
-                return;
-            }
             sendNextPackageData(offsetPosition);
-        } else if (command == 0xC3) { // Device acknowledges the next offset.
-            if (payload.length < 4) {
-                fail("E05 returned a short video-transfer acknowledgement.");
+        } else if (command == 0xC3) { // responseUpdateData: zero status + acknowledged offset.
+            if (payload.length != 5) {
+                fail("E05 returned a video-transfer data acknowledgement of "
+                        + payload.length + " bytes; the vendor parser requires 5.");
                 return;
             }
-            offsetPosition = readIntBigEndian(payload, 0);
+            int result = payload[0] & 0xFF;
+            if (result != 0) {
+                fail("E05 rejected a video-transfer data block (C3 result=" + result + ").");
+                return;
+            }
+            offsetPosition = readIntBigEndian(payload, 1);
             if (offsetPosition < 0 || offsetPosition > updateData.length) {
                 fail("E05 returned an invalid acknowledged offset: " + offsetPosition);
                 return;
             }
             reportProgress(offsetPosition);
             if (offsetPosition < updateData.length) sendNextPackageData(offsetPosition);
-        } else if (command == 0xC1) { // Final result.
-            if (payload.length > 5 && payload[5] != 0) {
+        } else if (command == 0xC1) { // responseUpdateResult: zero means completed.
+            if (payload.length != 1) {
+                fail("E05 returned a final video-transfer result of "
+                        + payload.length + " bytes; the vendor parser requires 1.");
+                return;
+            }
+            if ((payload[0] & 0xFF) == 0) {
                 reportProgress(updateData.length);
                 active = false;
                 listener.onComplete();
             } else {
-                fail("E05 rejected the video-dial update (result response indicates failure).");
+                fail("E05 rejected the video-dial update (C1 result=" + (payload[0] & 0xFF) + ").");
             }
         }
     }
@@ -130,7 +143,9 @@ public final class QixA2dVideoTransfer {
         int currentSequence = sequence & 0x0F;
         sequence = (sequence + 1) & 0x0F;
         boolean fitsSinglePacket = payload.length + 6 <= 20;
-        int flags = (currentSequence << 3) | (fitsSinglePacket ? 0x04 : 0x00) | 0x01;
+        // UpdateManager.getFlagStatus(boolean): sequence in bits 3-6,
+        // single-packet marker in bit 7, fixed low bits 0b11.
+        int flags = (currentSequence << 3) | (fitsSinglePacket ? 0x80 : 0x00) | 0x03;
         byte[] body = new byte[payload.length + 4];
         body[0] = (byte) flags;
         body[1] = (byte) command;
