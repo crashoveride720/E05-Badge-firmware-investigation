@@ -15,6 +15,8 @@ import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.os.Build;
+import android.text.format.DateFormat;
 import android.bluetooth.BluetoothStatusCodes;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
@@ -104,13 +106,20 @@ public class MainActivity extends Activity {
     private UsbMassStorageReader.Result usbResult;
     private Button usbInspectButton, usbExportButton;
     private Button trafficToggleButton, trafficSaveButton;
-    private Button rcspConnectButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton;
+    private Button rcspConnectButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton, bindButton;
     private int a2dSequence;
     private int videoDialWidth;
     private int videoDialHeight;
     private int videoDialBackgroundSupport;
     private int videoDialBackgroundState;
     private boolean gifTransferActive;
+    private int deviceSerialNumber;
+    private int devicePlatform;
+    private int deviceFunctionBytes;
+    private int deviceUiVersion;
+    private int deviceBindState;
+    private String devicePactVersion = "";
+    private String deviceFirmwareVersion = "";
     private QixA2dVideoTransfer qixVideoTransfer;
     private byte[] a2dRxPending = new byte[0];
     private final Queue<byte[]> a2dWriteQueue = new ArrayDeque<>();
@@ -274,6 +283,87 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             setStatus("RCSP connect failed: " + e.getMessage());
         }
+    }
+
+    private void sendBindRequest() {
+        if (!rcspConnected) {
+            setStatus("Connect through JieLi RCSP before requesting device identity.");
+            return;
+        }
+        byte[] payload = new byte[13];
+        int bindFlags = 0;
+        if ("zh".equalsIgnoreCase(Locale.getDefault().getLanguage())) bindFlags |= 0x01;
+        if (DateFormat.is24HourFormat(this)) bindFlags |= 0x04;
+        payload[0] = (byte) bindFlags;
+        long deviceId = buildZrunCompatibleDeviceId();
+        for (int i = 0; i < 6; i++) {
+            byte value = (byte) ((deviceId >>> (8 * i)) & 0xFF);
+            payload[1 + i] = value;
+            payload[7 + i] = value;
+        }
+        byte[] frame = buildA2dFrame(0x60, payload, false);
+        trafficRecorder.record("QIX_A2D", "PHONE_TO_BADGE", "BIND_REQUEST",
+                E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), frame, null,
+                "device_id=" + Long.toUnsignedString(deviceId));
+        boolean queued = sendA2dFrame(frame);
+        setStatus(queued ? "Identity/bind request sent; waiting for E05 response."
+                : "Identity/bind request could not be queued.");
+    }
+
+    private long buildZrunCompatibleDeviceId() {
+        String[] properties = new String[] {
+                Build.BOARD, Build.BRAND, Build.DEVICE, Build.DISPLAY, Build.HOST,
+                Build.ID, Build.MANUFACTURER, Build.MODEL, Build.PRODUCT
+        };
+        StringBuilder value = new StringBuilder("35");
+        for (String property : properties) {
+            value.append((property == null ? 0 : property.length()) % 10);
+        }
+        return Integer.toUnsignedLong(value.toString().hashCode());
+    }
+
+    private void parseBindResponse(byte[] payload) {
+        if (payload == null || payload.length != 23) {
+            append("E05 bind response had unexpected length: " + (payload == null ? 0 : payload.length));
+            return;
+        }
+        deviceBindState = payload[0] & 0xFF;
+        devicePactVersion = decodePaddedAscii(payload, 1, 3);
+        deviceFirmwareVersion = decodePaddedAscii(payload, 4, 3);
+        deviceSerialNumber = readIntBigEndian(payload, 7);
+        devicePlatform = readIntBigEndian(payload, 11);
+        deviceFunctionBytes = readIntBigEndian(payload, 15);
+        deviceUiVersion = readIntBigEndian(payload, 19);
+        trafficRecorder.record("QIX_A2D", "BADGE_TO_PHONE", "BIND_RESPONSE",
+                E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), payload, deviceBindState,
+                "serial=" + Integer.toUnsignedString(deviceSerialNumber)
+                        + ", firmware=" + deviceFirmwareVersion
+                        + ", ui=" + deviceUiVersion + ", pact=" + devicePactVersion);
+        runOnUiThread(() -> {
+            setStatus("E05 identity received: serial " + Integer.toUnsignedString(deviceSerialNumber)
+                    + ", firmware " + deviceFirmwareVersion);
+            append("E05 bind response: state=" + deviceBindState
+                    + ", pact=" + devicePactVersion
+                    + ", firmware=" + deviceFirmwareVersion
+                    + ", serial=" + Integer.toUnsignedString(deviceSerialNumber)
+                    + ", platform=" + Integer.toUnsignedString(devicePlatform)
+                    + ", function_bytes=" + Integer.toUnsignedString(deviceFunctionBytes)
+                    + ", UI_version=" + Integer.toUnsignedString(deviceUiVersion));
+            refreshButtons();
+        });
+    }
+
+    private String decodePaddedAscii(byte[] data, int offset, int length) {
+        int end = offset + length;
+        while (end > offset && data[end - 1] == 0) end--;
+        return new String(data, offset, end - offset, StandardCharsets.US_ASCII).trim();
+    }
+
+    private int readIntBigEndian(byte[] data, int offset) {
+        return ((data[offset] & 0xFF) << 24)
+                | ((data[offset + 1] & 0xFF) << 16)
+                | ((data[offset + 2] & 0xFF) << 8)
+                | (data[offset + 3] & 0xFF);
     }
 
     private void chooseGif() {
@@ -457,6 +547,9 @@ public class MainActivity extends Activity {
         trafficRecorder.record("QIX_A2D", "BADGE_TO_PHONE", "FRAME",
                 E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), frame, null,
                 String.format(Locale.US, "command=0x%02X payload_length=%d", command, payloadLength));
+        if (command == 0x61) {
+            parseBindResponse(payload);
+        }
         if (command == 0x49 && payload.length >= 8) {
             videoDialWidth = readUInt16LE(payload, 0);
             videoDialHeight = readUInt16LE(payload, 2);
@@ -705,6 +798,7 @@ public class MainActivity extends Activity {
         a2dProbeButton = addButton(root, "12. Query E05 display size (A2D)");
         videoInfoButton = addButton(root, "13. Query video-dial capabilities");
         gifUploadButton = addButton(root, "14. Upload animated GIF to E05");
+        bindButton = addButton(root, "15. Read E05 identity (bind request)");
         scanButton.setOnClickListener(v -> startScan());
         connectButton.setOnClickListener(v -> connectSelected());
         readButton.setOnClickListener(v -> readDeviceInformation());
@@ -719,6 +813,7 @@ public class MainActivity extends Activity {
         a2dProbeButton.setOnClickListener(v -> queryPictureSize());
         videoInfoButton.setOnClickListener(v -> queryVideoDialInfo());
         gifUploadButton.setOnClickListener(v -> chooseGif());
+        bindButton.setOnClickListener(v -> sendBindRequest());
         ScrollView scroll = new ScrollView(this);
         output = new TextView(this);
         output.setTextSize(13);
@@ -761,10 +856,11 @@ public class MainActivity extends Activity {
             rcspConnectButton.setText(rcspConnected ? "10. JieLi RCSP connected" : "10. Connect using JieLi RCSP");
         }
         if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive);
-        if (a2dProbeButton != null) a2dProbeButton.setEnabled(rcspConnected);
-        if (videoInfoButton != null) videoInfoButton.setEnabled(rcspConnected);
+        if (a2dProbeButton != null) a2dProbeButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive);
+        if (videoInfoButton != null) videoInfoButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive);
         if (gifUploadButton != null) gifUploadButton.setEnabled(rcspConnected && !gifTransferActive
-                && videoDialWidth > 0 && videoDialHeight > 0);
+                && !photoTransferActive && videoDialWidth > 0 && videoDialHeight > 0);
+        if (bindButton != null) bindButton.setEnabled(rcspConnected && !gifTransferActive && !photoTransferActive);
     }
 
     private boolean hasBluetoothPermissions() {
