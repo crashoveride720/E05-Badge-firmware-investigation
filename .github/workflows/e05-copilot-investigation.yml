@@ -42,7 +42,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           INVESTIGATION_FOCUS: ${{ inputs.focus }}
         run: |
-          prompt="$(cat <<'PROMPT'
+          prompt="$(cat <<PROMPT
           You are the E05 engineering lead. Use the repository's custom agent profile
           .github/agents/e05-lead.agent.md as your operating instructions. Delegate
           bounded work to the APK Investigator, Protocol Investigator, Android
