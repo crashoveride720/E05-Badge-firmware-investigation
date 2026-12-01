@@ -1,0 +1,73 @@
+name: Build E05 diagnostic APK
+
+on:
+  push:
+    paths:
+      - "scripts/build-e05-diagnostic-apk.sh"
+      - "scripts/inject-e05-bind-diagnostics.py"
+      - ".github/workflows/build-e05-diagnostic.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-diagnostic-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout investigation
+        uses: actions/checkout@v4
+
+      - name: Install Android APK tooling
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y apktool
+          echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
+          sdkmanager "platform-tools" "build-tools;35.0.0"
+          apktool --version
+          apksigner version
+
+      - name: Download and verify exact ZRun 2.9.9 baseline
+        run: |
+          set -euo pipefail
+          mkdir -p work output
+          curl --fail --location --retry 3 \
+            https://github.com/crashoveride720/E05-Badge-firmware-investigation/releases/download/zrun-2.9.9-baseline/com.zijun.zrun_2.9.9.apk \
+            --output work/zrun-original.apk
+          echo "294d88470b554d5351297777fbfde3112d160c93578d4e3ae3fed39d6f06ccf1  work/zrun-original.apk" | sha256sum --check -
+
+      - name: Decode and inject bind-response diagnostics
+        run: |
+          set -euo pipefail
+          apktool d -f work/zrun-original.apk -o work/decoded
+          python3 scripts/inject-e05-bind-diagnostics.py work/decoded
+          grep -R -n -A8 -B2 'E05DIAG_BIND_RX' work/decoded/smali* >/dev/null
+          echo "Verified diagnostic hook in decoded smali."
+
+      - name: Rebuild and sign diagnostic APK
+        run: |
+          set -euo pipefail
+          apktool b work/decoded -o output/E05-Diagnostic.apk
+          keytool -genkeypair -keystore work/e05diag.keystore -storepass changeit \
+            -keypass changeit -alias e05diag -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=E05 Diagnostic Build, OU=Firmware Investigation, O=Local, C=US"
+          zipalign -f 4 output/E05-Diagnostic.apk output/E05-Diagnostic-aligned.apk
+          apksigner sign --ks work/e05diag.keystore --ks-pass pass:changeit \
+            --key-pass pass:changeit --out output/E05-Diagnostic-signed.apk \
+            output/E05-Diagnostic-aligned.apk
+          mv output/E05-Diagnostic-signed.apk output/E05-Diagnostic.apk
+          apksigner verify --verbose output/E05-Diagnostic.apk
+          sha256sum output/E05-Diagnostic.apk
+          aapt dump badging output/E05-Diagnostic.apk | head -5
+
+      - name: Upload diagnostic APK and build evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: e05-diagnostic-apk
+          path: |
+            output/E05-Diagnostic.apk
+            work/zrun-original.apk
+          if-no-files-found: error
+          retention-days: 30
