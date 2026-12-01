@@ -420,43 +420,21 @@ public class MainActivity extends Activity {
     }
 
     private void confirmFirmwareUpdate() {
-        if (firmwareDownloadResult == null || firmwareDownloadResult.file == null
-                || !firmwareDownloadResult.file.isFile()) {
-            setStatus("Download the firmware package first.");
-            return;
-        }
-        String path = deviceFunctionBit37 ? "JieLi Bluetooth OTA" : "Qix A2D UpdateManager";
-        String targetVersion = otaCheckResult == null ? "unknown" : otaCheckResult.upgradeVersion;
-        String message = "Device serial: " + Integer.toUnsignedString(deviceSerialNumber)
-                + "\nCurrent firmware: " + deviceFirmwareVersion
-                + "\nTarget firmware: " + targetVersion
-                + "\nTransport: " + path
-                + "\nPackage size: " + firmwareDownloadResult.bytes + " bytes"
-                + "\nSHA-256: " + firmwareDownloadResult.sha256
-                + "\n\nDo not disconnect or power off the E05 during the update.";
-        new AlertDialog.Builder(this)
-                .setTitle("Start E05 firmware update?")
-                .setMessage(message)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Start update", (dialog, which) -> startFirmwareUpdate())
-                .show();
+        // Keep the button handler explicit: this build can check/download firmware,
+        // but must not flash an image until the E05 OTA transport is hardware-verified.
+        startFirmwareUpdate();
     }
 
     private void startFirmwareUpdate() {
-        if (firmwareDownloadResult == null || firmwareDownloadResult.file == null
-                || !firmwareDownloadResult.file.isFile() || selected == null || !rcspConnected) {
-            setStatus("Firmware package or E05 connection is unavailable.");
-            return;
-        }
-        if (deviceFunctionBytes.length != 5 || deviceSerialNumber == 0) {
-            setStatus("E05 identity/function flags are incomplete. Firmware update blocked.");
-            return;
-        }
-        if (deviceFunctionBit37) {
-            startJieliFirmwareUpdate();
-        } else {
-            startQixFirmwareUpdate();
-        }
+        firmwareUpdateActive = false;
+        String reason = "Firmware flashing is disabled. The recovered Qix C0-C5 protocol is "
+                + "the video-dial media-transfer path; the original ZRun JieLi OTA transport "
+                + "bridge and downloaded package compatibility are not yet verified on E05 hardware.";
+        trafficRecorder.record("OTA", "LOCAL", "FIRMWARE_FLASH_BLOCKED",
+                null, null, null, null, reason);
+        append(reason);
+        setStatus("Firmware package check/download is available. Flashing remains disabled pending E05 hardware validation.");
+        refreshButtons();
     }
 
     private void startJieliFirmwareUpdate() {
@@ -1140,7 +1118,7 @@ public class MainActivity extends Activity {
         otaCheckButton = addButton(root, "16. Check for firmware update");
         firmwareDownloadButton = addButton(root, "17. Download firmware package");
         firmwareExportButton = addButton(root, "18. Export downloaded firmware package");
-        firmwareUpdateButton = addButton(root, "19. Start firmware update");
+        firmwareUpdateButton = addButton(root, "19. Firmware flashing disabled (validation pending)");
         scanButton.setOnClickListener(v -> startScan());
         connectButton.setOnClickListener(v -> connectSelected());
         readButton.setOnClickListener(v -> readDeviceInformation());
@@ -1215,11 +1193,10 @@ public class MainActivity extends Activity {
         if (firmwareExportButton != null) firmwareExportButton.setEnabled(
                 firmwareDownloadResult != null && firmwareDownloadResult.file != null
                         && firmwareDownloadResult.file.isFile());
-        if (firmwareUpdateButton != null) firmwareUpdateButton.setEnabled(
-                rcspConnected && !firmwareUpdateActive && !gifTransferActive && !photoTransferActive
-                        && deviceSerialNumber != 0 && deviceFunctionBytes.length == 5
-                        && firmwareDownloadResult != null && firmwareDownloadResult.file != null
-                        && firmwareDownloadResult.file.isFile());
+        if (firmwareUpdateButton != null) {
+            firmwareUpdateButton.setEnabled(false);
+            firmwareUpdateButton.setText("19. Firmware flashing disabled (validation pending)");
+        }
     }
 
     private boolean hasBluetoothPermissions() {
