@@ -52,8 +52,10 @@ jobs:
           base="https://raw.githubusercontent.com/Jieli-Tech/Android-JL_Bluetooth/6293873b641ffd8d461773873ecedef1a9d9038d/libs"
           curl --fail --location --retry 4 --retry-all-errors "$base/jl_bluetooth_rcsp_V4.2.0_40250-release.aar" -o e05-clean-tool/app/libs/jl_bluetooth_rcsp.aar
           curl --fail --location --retry 4 --retry-all-errors "$base/jldecryption_v0.4-release.aar" -o e05-clean-tool/app/libs/jldecryption.aar
+          curl --fail --location --retry 4 --retry-all-errors "$base/jl_bt_ota_V1.10.0_10932-release.aar" -o e05-clean-tool/app/libs/jl_bt_ota.aar
           unzip -t e05-clean-tool/app/libs/jl_bluetooth_rcsp.aar
           unzip -t e05-clean-tool/app/libs/jldecryption.aar
+          unzip -t e05-clean-tool/app/libs/jl_bt_ota.aar
           mkdir -p output
           sha256sum e05-clean-tool/app/libs/*.aar | tee output-sdk-sha256.txt
       - name: Build APK
