@@ -30,17 +30,17 @@ public final class QixA2dVideoTransfer {
 
     public synchronized boolean start(byte[] packageBytes) {
         if (active) {
-            listener.onError("A video-dial transfer is already active.");
+            listener.onError("An A2D transfer is already active.");
             return false;
         }
         if (packageBytes == null || packageBytes.length <= QixVideoPackage.FILE_HEADER_LENGTH) {
-            listener.onError("Video-dial package is empty or invalid.");
+            listener.onError("A2D update package is empty or invalid.");
             return false;
         }
         byte[] header = Arrays.copyOfRange(packageBytes, 0, QixVideoPackage.FILE_HEADER_LENGTH);
         updateData = Arrays.copyOfRange(packageBytes, QixVideoPackage.FILE_HEADER_LENGTH, packageBytes.length);
         if (updateData.length < QixVideoPackage.VIDEO_HEADER_LENGTH) {
-            listener.onError("Video-dial payload is truncated.");
+            listener.onError("A2D update payload is truncated.");
             return false;
         }
         active = true;
@@ -128,7 +128,7 @@ public final class QixA2dVideoTransfer {
         if (!active || offset < 0 || offset >= updateData.length) return;
         int chunkLength = Math.min(allowSendLength, updateData.length - offset);
         if (chunkLength <= 0) {
-            fail("E05 requested a zero-length video-transfer window.");
+            fail("E05 requested a zero-length A2D transfer window.");
             return;
         }
         byte[] payload = new byte[8 + chunkLength];
