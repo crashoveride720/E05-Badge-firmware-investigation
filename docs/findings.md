@@ -545,3 +545,20 @@ The existing `/tmp/e05-bind.snoop` was decoded offline. It shows E05 advertising
 USB enumeration exposed a Jieli composite device with mass-storage, USB Audio 1.0, and HID interfaces. The SCSI disk identifies as `BR35 UDISK`, 1.51 MiB, FAT. The host mounted it read-only and removed the mount when the USB device disconnected 7–9 seconds after enumeration. The user observed the drive disappearing when the screen sleeps and staying accessible while tapping the bottom button to keep the screen awake; sleep is the likely trigger, though the exact device mechanism is not confirmed. Some connect attempts also logged USB descriptor error `-71`.
 
 A read-only file-level copy contained six user-uploaded 368 × 368 JPEG/Motion-JPEG AVI display assets (1,415,007 bytes total). These are user media, not firmware. No raw disk image was obtained because `/dev/sdk` was not accessible in the analysis environment. See [USB observations](usb-storage-observations.md). Firmware remains unobtained.
+
+
+## 2026-11-30 Android 17 Bluetooth capture — decoded btsnooz evidence
+
+See [full capture analysis](ble-capture-analysis-2026-11-30.md). The key correction is that the uploaded Android bug report did contain a `BTSNOOP_LOG_SUMMARY` block. It was embedded in `dumpstate.txt` as btsnooz v2 rather than supplied as a standalone snoop file. It has now been extracted into standard btsnoop format.
+
+Confirmed from the report and decoded capture:
+
+- Phone: `SM-S938U`, Android 17 / SDK 37, build `CP2A.260605.016.S938USQSEDZK6`.
+- Bluetooth properties: `persist.bluetooth.btsnooplogmode=full` and `persist.bluetooth.btsnoopsocket.enabled=true`.
+- HCI capture: 6,990 records (2,631 commands, 4,303 events, 56 ACL packets).
+- Four successful LE Enhanced Connection Complete events; three target the previously recorded E05 BLE address `46:80:00:03:45:71`.
+- All 56 ACL packets use L2CAP CID `0x0006` (SMP); no ATT packets / CID `0x0004` were present. This capture therefore does not contain the GATT characteristic traffic needed to identify the proprietary application protocol.
+- The kernel registers an E05 Bluetooth HID v1.01 input device with HID identity `05AC:022C` and Bluetooth address `8c:c5:d0:69:9f:b3`. This address differs from the BLE scan address; their relationship is not yet proven.
+- Nobita's local socket connection to `127.0.0.1:8872` returned `ECONNREFUSED` even though the bug report records the snoop socket property as enabled. The reason for the missing listener is unresolved.
+
+The report ZIP and decoded capture are not committed because Bluetooth captures may contain pairing/security material. Their hashes and provenance are in the capture-analysis document. Earlier statements that no HCI capture was present in the report are superseded by this extraction.
