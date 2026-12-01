@@ -1,0 +1,85 @@
+name: Build clean E05 Diagnostic APK
+
+on:
+  push:
+    branches:
+      - e05-clean-diagnostic
+    paths:
+      - "e05-clean-tool/**"
+      - ".github/workflows/build-e05-clean-tool.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "e05-clean-tool/**"
+      - ".github/workflows/build-e05-clean-tool.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+
+      - name: Add Android Build Tools to PATH
+        run: echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build APK
+        run: |
+          set -euo pipefail
+          cd e05-clean-tool
+          gradle --no-daemon :app:assembleDebug --stacktrace
+          cd ..
+          mkdir -p output
+          cp e05-clean-tool/app/build/outputs/apk/debug/app-debug.apk output/E05-Diagnostic-Clean.apk
+          aapt dump badging output/E05-Diagnostic-Clean.apk | tee output/package-info.txt
+          aapt dump permissions output/E05-Diagnostic-Clean.apk | tee output/permissions.txt
+          apksigner verify --verbose output/E05-Diagnostic-Clean.apk
+          zipalign -c -P 16 -v 4 output/E05-Diagnostic-Clean.apk
+          sha256sum output/E05-Diagnostic-Clean.apk | tee output/SHA256SUMS.txt
+
+      - name: Verify clean permission surface
+        run: |
+          set -euo pipefail
+          if grep -E "READ_SMS|RECEIVE_SMS|READ_CONTACTS|READ_CALL_LOG|ANSWER_PHONE_CALLS|READ_PHONE_STATE|READ_PHONE_NUMBERS|SYSTEM_ALERT_WINDOW|AD_ID|ACCESS_ADSERVICES" output/permissions.txt; then
+            echo "Unexpected sensitive, advertising, or tracking permission found."
+            exit 1
+          fi
+          if unzip -p output/E05-Diagnostic-Clean.apk classes.dex | strings | grep -Ei "com\.google\.android\.gms\.ads|com\.umeng|com\.bytedance\.sdk\.openadsdk|doubleclick\.net|umeng\.com"; then
+            echo "Unexpected advertising or analytics SDK signature found."
+            exit 1
+          fi
+          echo "No targeted ad/analytics SDK or unnecessary sensitive permission signatures found."
+
+      - name: Upload APK and build evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: e05-clean-diagnostic-apk
+          path: |
+            output/E05-Diagnostic-Clean.apk
+            output/package-info.txt
+            output/permissions.txt
+            output/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
