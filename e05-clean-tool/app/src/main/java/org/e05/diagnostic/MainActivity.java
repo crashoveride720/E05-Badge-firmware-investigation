@@ -1141,7 +1141,7 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(20, 18, 20, 18);
         TextView heading = new TextView(this);
-        heading.setText("E05 DIAGNOSTIC");
+        heading.setText("E05 UTILITY");
         heading.setTextSize(23);
         heading.setPadding(0, 0, 0, 10);
         root.addView(heading);
@@ -1823,7 +1823,7 @@ public class MainActivity extends Activity {
 
     private JSONObject buildDumpJson() throws Exception {
         JSONObject root = new JSONObject();
-        root.put("tool", "E05 Diagnostic");
+        root.put("tool", "E05 Utility");
         root.put("captured_at", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(new Date()));
         root.put("device_name", selected == null ? JSONObject.NULL : selected.getName());
         root.put("device_address", selected == null ? JSONObject.NULL : selected.getAddress());
