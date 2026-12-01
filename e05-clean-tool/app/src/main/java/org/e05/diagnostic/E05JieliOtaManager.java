@@ -15,7 +15,12 @@ import com.jieli.jl_bt_ota.model.base.BaseError;
 
 import java.io.File;
 
-/** JieLi OTA manager wired to the already-connected RCSPController device. */
+/**
+ * E05 OTA adapter based on ZRun's com.qix.library.ota.OTAManager.
+ * That manager subclasses JieLi BluetoothOTAManager and routes OTA bytes through
+ * Qix BluetoothHelper; this clean implementation routes through RCSPController instead.
+ * The transport equivalence remains hardware-unverified, so the UI keeps flashing disabled.
+ */
 public final class E05JieliOtaManager extends BluetoothOTAManager {
     public interface Listener {
         void onStart();
