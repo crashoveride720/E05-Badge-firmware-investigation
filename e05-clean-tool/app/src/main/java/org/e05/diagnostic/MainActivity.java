@@ -164,7 +164,6 @@ public class MainActivity extends Activity {
             rcspController = RCSPController.getInstance();
             rcspController.addBTRcspEventCallback(rcspEventCallback);
             rcspController.getBtOperation().registerBluetoothCallback(rcspBluetoothCallback);
-            JL_Log.setLog(true);
             JL_Log.setTagPrefix("E05");
             JL_Log.setLogOutput(line -> trafficRecorder.record("JIE LI SDK", "BIDIRECTIONAL",
                     "SDK_LOG", null, null, line == null ? null : line.getBytes(StandardCharsets.UTF_8), null, null));
@@ -240,20 +239,6 @@ public class MainActivity extends Activity {
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("image/*");
         startActivityForResult(intent, REQ_PICK_PHOTO);
-    }
-
-    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_PICK_PHOTO && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            Uri uri = data.getData();
-            try {
-                File photoFile = normalizePhoto(uri);
-                startPhotoTransfer(photoFile);
-            } catch (Exception e) {
-                setStatus("Photo preparation failed: " + e.getMessage());
-                append("Photo preparation failed: " + e);
-            }
-        }
     }
 
     private File normalizePhoto(Uri uri) throws Exception {
@@ -971,6 +956,18 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_PHOTO) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                try {
+                    File photoFile = normalizePhoto(data.getData());
+                    startPhotoTransfer(photoFile);
+                } catch (Exception e) {
+                    setStatus("Photo preparation failed: " + e.getMessage());
+                    append("Photo preparation failed: " + e);
+                }
+            }
+            return;
+        }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         try (OutputStream stream = getContentResolver().openOutputStream(uri)) {
