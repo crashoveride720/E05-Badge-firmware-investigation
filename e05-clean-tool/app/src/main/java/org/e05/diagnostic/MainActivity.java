@@ -1256,17 +1256,15 @@ public class MainActivity extends Activity {
         // The outer ScrollView must contain the heading, status, and every action
         // button. Previously only the diagnostic output was scrollable, leaving
         // the lower controls unreachable on shorter phone displays.
-        NestedScrollView pageScroll = new NestedScrollView(this);
-        pageScroll.setFillViewport(true);
+        ScrollView pageScroll = new ScrollView(this);
+        pageScroll.setFillViewport(false);
         pageScroll.setVerticalScrollBarEnabled(true);
-        pageScroll.setSmoothScrollingEnabled(true);
-        pageScroll.setNestedScrollingEnabled(false);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(20, 18, 20, 18);
-        pageScroll.addView(root, new NestedScrollView.LayoutParams(
-                NestedScrollView.LayoutParams.MATCH_PARENT, NestedScrollView.LayoutParams.WRAP_CONTENT));
+        pageScroll.addView(root, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
 
         TextView heading = new TextView(this);
         heading.setText("E05 UTILITY");
