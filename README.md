@@ -21,6 +21,10 @@ The exact ZRun 2.9.9 APK used for static analysis and Android emulator Run #10 i
 
 The APK contains the ZRun Android app, six DEX code files, native audio/video and other libraries, Baidu map/navigation resources, speech/media assets, configuration files, and OTA client code. The completed 7,331-entry inventory found no identified standalone E05 firmware package (`.ufw`, `.fw`, or firmware `.bin`). The APK is the update client, not the badge firmware. See [the APK contents and inventory explanation](evidence/README.md#what-the-apk-contains).
 
+## E05 Utility implementation roadmap
+
+The clean diagnostic APK development plan, chronological implementation phases, expected outcomes, acceptance tests, known evidence, and remaining physical-device validation are documented in [the E05 Utility implementation roadmap](docs/e05-utility-implementation-roadmap.md).
+
 ## Repository layout
 
 - `docs/device-and-app-inventory.md` — device, app, and source inventory.
