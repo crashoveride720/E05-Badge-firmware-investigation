@@ -135,7 +135,7 @@ public class MainActivity extends Activity {
 
     private void refreshButtons() {
         if (scanButton == null) return;
-        scanButton.setEnabled(adapter != null && !scanning);
+        scanButton.setEnabled(adapter != null && !scanning && !connected);
         connectButton.setEnabled(selected != null && !connected);
         connectButton.setText(connected ? "Connected" : "2. Connect");
         readButton.setEnabled(connected && gatt != null);
