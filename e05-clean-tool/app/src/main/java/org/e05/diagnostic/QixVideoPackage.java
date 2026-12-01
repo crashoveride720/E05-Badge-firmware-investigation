@@ -31,7 +31,9 @@ public final class QixVideoPackage {
         byte[] header = new byte[FILE_HEADER_LENGTH];
         header[0] = (byte) 0xBC;
         header[1] = (byte) 0xAF;
-        header[2] = (byte) (backgroundSupportFlag & 0xFF);
+        int normalizedBackgroundFlag = backgroundSupportFlag == 0
+                ? 0 : Integer.numberOfTrailingZeros(backgroundSupportFlag);
+        header[2] = (byte) (normalizedBackgroundFlag & 0xFF);
         // Bytes 3 and 4 are the false video-dial mode flag used by ZRun's sendVideoFile path.
         putIntBigEndian(header, 13, updateData.length);
         int crc = crc16Modbus(updateData);
