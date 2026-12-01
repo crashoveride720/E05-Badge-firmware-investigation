@@ -33,3 +33,21 @@ All times below are local timestamps or dates as recorded in the user's pasted t
 ## Current next step
 
 Trace the available APK's final request builder and model/adaptation resolver at bytecode level. Document every conclusion with the exact class/method and evidence. Do not ask the user for another app build or repeat already-failed requests.
+
+
+## 2026-11-30 — Android 17 BLE/HCI capture recovery
+
+1. User supplied Android bug report `bugreport-pa3qsqw-CP2A.260605.016-2026-11-30-21-49-29.zip` from an `SM-S938U`, Android 17, build `CP2A.260605.016.S938USQSEDZK6`.
+2. Inspected the report and found the embedded `BTSNOOP_LOG_SUMMARY` block in `dumpstate.txt`; it is Android btsnooz v2, not a standalone `btsnoop_hci.log` entry.
+3. Extracted and decoded the embedded stream into a standard btsnoop/HCI capture. The result contains 6,990 records: 2,631 HCI commands, 4,303 HCI events, and 56 ACL packets.
+4. Confirmed the report properties `persist.bluetooth.btsnooplogmode=full` and `persist.bluetooth.btsnoopsocket.enabled=true`.
+5. Decoded capture shows four successful LE Enhanced Connection Complete events, three to the already-recorded E05 BLE address `46:80:00:03:45:71`.
+6. All 56 ACL packets use L2CAP CID `0x0006` (SMP); no ATT/GATT packets are present. This explains why this capture does not expose the proprietary GATT payload.
+7. Kernel logs identify a Bluetooth HID v1.01 input device named E05 using HID identity `05AC:022C` and address `8c:c5:d0:69:9f:b3`. The address differs from the BLE scan address; the mapping is unresolved.
+8. Nobita still fails to connect to `127.0.0.1:8872` with `ECONNREFUSED`, despite the snoop socket property being enabled and the user toggling Bluetooth.
+9. Added `scripts/extract-btsnooz.py`; verified its output byte-for-byte against the independently decoded 316,350-byte capture.
+10. Original bug report and decoded capture were not committed because they may contain Bluetooth pairing/security material. Hashes and analysis are documented in [BLE capture analysis](ble-capture-analysis-2026-11-30.md).
+
+## Corrected capture status
+
+The bug report **does contain** a usable HCI capture, and extraction is solved. The remaining problem is that this particular capture contains SMP/security-channel traffic but no ATT/GATT application data. Do not repeat the same Nobita socket test or treat this capture as a GATT payload capture.
