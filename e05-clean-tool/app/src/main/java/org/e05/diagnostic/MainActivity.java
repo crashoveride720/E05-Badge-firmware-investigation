@@ -428,8 +428,8 @@ public class MainActivity extends Activity {
     private void startFirmwareUpdate() {
         firmwareUpdateActive = false;
         String reason = "Firmware flashing is disabled. The recovered Qix C0-C5 protocol is "
-                + "the video-dial media-transfer path; the original ZRun JieLi OTA transport "
-                + "bridge and downloaded package compatibility are not yet verified on E05 hardware.";
+                + "the video-dial media-transfer path; the original ZRun Qix OTAManager/JieLi OTA "
+                + "transport bridge and downloaded package compatibility are not yet verified on E05 hardware.";
         trafficRecorder.record("OTA", "LOCAL", "FIRMWARE_FLASH_BLOCKED",
                 null, null, null, null, reason);
         append(reason);
@@ -502,69 +502,6 @@ public class MainActivity extends Activity {
             setStatus("Cannot start JieLi OTA: " + e.getMessage());
             refreshButtons();
         }
-    }
-
-    private void startQixFirmwareUpdate() {
-        firmwareUpdateActive = true;
-        refreshButtons();
-        setStatus("Validating Qix A2D firmware package...");
-        new Thread(() -> {
-            try {
-                byte[] packageBytes = java.nio.file.Files.readAllBytes(firmwareDownloadResult.file.toPath());
-                if (packageBytes.length <= QixVideoPackage.FILE_HEADER_LENGTH
-                        || (packageBytes[0] & 0xFF) != 0xBC || (packageBytes[1] & 0xFF) != 0xAF) {
-                    throw new IllegalStateException("Downloaded file does not have the Qix 0xBCAF update header. Flashing blocked.");
-                }
-                runOnUiThread(() -> {
-                    append("Qix firmware package validated: " + packageBytes.length + " bytes, header=BC AF.");
-                    qixVideoTransfer = new QixA2dVideoTransfer(this::sendA2dFrame,
-                            new QixA2dVideoTransfer.Listener() {
-                        @Override public void onProgress(int percent, int acknowledgedBytes, int totalBytes) {
-                            trafficRecorder.record("QIX_A2D_FIRMWARE", "PHONE_TO_BADGE", "TRANSFER_PROGRESS",
-                                    E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), null, percent,
-                                    acknowledgedBytes + "/" + totalBytes);
-                            runOnUiThread(() -> setStatus("Qix firmware update: " + percent + "%"));
-                        }
-
-                        @Override public void onComplete() {
-                            runOnUiThread(() -> {
-                                firmwareUpdateActive = false;
-                                qixVideoTransfer = null;
-                                trafficRecorder.record("QIX_A2D_FIRMWARE", "BADGE_TO_PHONE", "TRANSFER_COMPLETE",
-                                        E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), null, 100, null);
-                                setStatus("Qix firmware update completed. E05 may reboot; reconnect and read identity.");
-                                refreshButtons();
-                            });
-                        }
-
-                        @Override public void onError(String message) {
-                            runOnUiThread(() -> {
-                                firmwareUpdateActive = false;
-                                qixVideoTransfer = null;
-                                trafficRecorder.record("QIX_A2D_FIRMWARE", "LOCAL", "TRANSFER_ERROR",
-                                        null, null, null, null, message);
-                                setStatus("Qix firmware update failed: " + message);
-                                refreshButtons();
-                            });
-                        }
-                    });
-                    trafficRecorder.record("QIX_A2D_FIRMWARE", "PHONE_TO_BADGE", "TRANSFER_START",
-                            E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), null, null,
-                            "file=" + firmwareDownloadResult.file.getName() + ", bytes=" + packageBytes.length);
-                    if (!qixVideoTransfer.start(packageBytes)) {
-                        firmwareUpdateActive = false;
-                        qixVideoTransfer = null;
-                        refreshButtons();
-                    }
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    firmwareUpdateActive = false;
-                    setStatus("Qix firmware package validation failed: " + e.getMessage());
-                    refreshButtons();
-                });
-            }
-        }, "E05-Qix-Firmware").start();
     }
 
     private void releaseJieliOtaManager() {
