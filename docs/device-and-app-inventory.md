@@ -64,3 +64,24 @@ Static DEX cross-reference shows the app persists OTA preflight values after the
 The corresponding callback is `com.qix.library.orchestration.BindListener.onBindConfirmed`, implemented by the app's `ZrBindListener` class. The response object is constructed by `com.qix.library.command.ReceiveCommandParse.bindResponseParse(byte[])`.
 
 The generic Device Information serial `000000` is not the value the OTA checker reads. The actual proprietary bind response payload has not been captured in the supplied evidence, so the E05 adaptation serial remains unknown.
+
+
+## Android host used for the 2026-11-30 Bluetooth capture
+
+| Property | Value |
+|---|---|
+| Device model | `SM-S938U` |
+| Android release | 17 |
+| SDK | 37 |
+| Build | `CP2A.260605.016.S938USQSEDZK6` |
+| Build fingerprint | `samsung/pa3qsqw/pa3q:17/CP2A.260605.016/S938USQSEDZK6_OYNEDZK6:user/release-keys` |
+
+The handset serial number is intentionally excluded from this public inventory.
+
+## Additional Bluetooth identities observed in the Android bug report
+
+- BLE scan address already recorded for E05: `46:80:00:03:45:71`; the decoded HCI capture records three successful LE enhanced connections to this address.
+- Additional LE peer address in one successful connection: `46:82:00:03:45:fe`; relationship to E05 is unknown.
+- Android kernel HID input identity: `05AC:022C`, HID v1.01, input device name `E05`, address `8c:c5:d0:69:9f:b3`.
+- The BLE and HID addresses are different. They are recorded as separate interfaces/identities until a capture or device trace proves their relationship.
+- The HCI capture has no ATT/GATT packets; it cannot currently be used to infer proprietary GATT characteristic traffic.
