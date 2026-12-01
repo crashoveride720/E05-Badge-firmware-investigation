@@ -101,15 +101,3 @@ These tests did not produce a firmware URL.
 | Nobita local snoop socket at `127.0.0.1:8872` | FAIL / unresolved | `ECONNREFUSED` persisted although Android dumpstate says snoop mode is full and socket property is true. Cause not established. |
 
 Do not repeat the same Nobita port test or treat the extracted HCI capture as a GATT application-data capture. See [BLE capture analysis](../docs/ble-capture-analysis-2026-11-30.md).
-
-
-## Media and OTA implementation validation
-
-- [ ] Pair/connect the physical E05 through the clean app's JieLi RCSP connection path.
-- [ ] Confirm RCSP reports online internal flash storage.
-- [ ] Upload a still image and verify a new BAG/f_*.jpg appears on the E05 USB volume and displays correctly.
-- [ ] Export traffic JSON and verify that SDK logs, received notifications, task progress, and any available outgoing command payloads are represented. Do not assume the log callback captures every outgoing byte until verified.
-- [ ] Reproduce ZRun's GIF-to-MJPEG-AVI conversion and Qix video-dial UpdateManager transfer; verify the uploaded AVI appears and plays on E05.
-- [ ] Recover the correct OTA model/adaptation identifier from E05 runtime data; verify the OTA check request and returned download URL before enabling firmware download.
-- [ ] Validate firmware package integrity, device model match, version metadata, and update response sequence before exposing any firmware-install control.
-
