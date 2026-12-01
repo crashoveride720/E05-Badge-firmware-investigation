@@ -64,6 +64,7 @@ import java.util.zip.ZipOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.Date;
@@ -81,8 +82,10 @@ public class MainActivity extends Activity {
     private static final int REQ_SAVE_USB = 43;
     private static final int REQ_SAVE_TRAFFIC = 44;
     private static final int REQ_PICK_PHOTO = 45;
+    private static final int REQ_PICK_GIF = 46;
     private static final UUID E05_SERVICE_UUID = UUID.fromString("c2e6fd00-e966-1000-8000-bef9c223df6a");
     private static final UUID E05_WRITE_UUID = UUID.fromString("c2e6fd02-e966-1000-8000-bef9c223df6a");
+    private static final UUID E05_NOTIFY_UUID = UUID.fromString("c2e6fd01-e966-1000-8000-bef9c223df6a");
     private static final String ACTION_USB_PERMISSION = "org.e05.diagnostic.USB_PERMISSION";
     private static final String E05_SERVICE = "c2e6fd00-e966-1000-8000-bef9c223df6a";
     private static final UUID DEVICE_INFO_SERVICE = UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb");
@@ -101,8 +104,17 @@ public class MainActivity extends Activity {
     private UsbMassStorageReader.Result usbResult;
     private Button usbInspectButton, usbExportButton;
     private Button trafficToggleButton, trafficSaveButton;
-    private Button rcspConnectButton, photoUploadButton, a2dProbeButton, videoInfoButton;
+    private Button rcspConnectButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton;
     private int a2dSequence;
+    private int videoDialWidth;
+    private int videoDialHeight;
+    private int videoDialBackgroundSupport;
+    private int videoDialBackgroundState;
+    private boolean gifTransferActive;
+    private QixA2dVideoTransfer qixVideoTransfer;
+    private byte[] a2dRxPending = new byte[0];
+    private final Queue<byte[]> a2dWriteQueue = new ArrayDeque<>();
+    private boolean a2dWriteQueueActive;
     private RCSPController rcspController;
     private boolean rcspConnected;
     private boolean photoTransferActive;
@@ -198,6 +210,9 @@ public class MainActivity extends Activity {
                     service == null ? null : service.toString(),
                     characteristic == null ? null : characteristic.toString(), data, status,
                     device == null ? null : device.getAddress());
+            if (E05_SERVICE_UUID.equals(service) && E05_WRITE_UUID.equals(characteristic)) {
+                onA2dBleWriteStatus(data, status);
+            }
         }
 
         @Override public void onBleDataNotification(BluetoothDevice device, UUID service,
@@ -206,23 +221,8 @@ public class MainActivity extends Activity {
                     service == null ? null : service.toString(),
                     characteristic == null ? null : characteristic.toString(), data, 0,
                     device == null ? null : device.getAddress());
-            if (data != null && data.length >= 6 && (data[0] & 0xFF) == 0x9E) {
-                int command = data[3] & 0xFF;
-                int payloadLength = (data[4] & 0xFF) | ((data[5] & 0xFF) << 8);
-                String detail = String.format(Locale.US,
-                        "A2D response: command=0x%02X, payload_length=%d, frame=%s",
-                        command, payloadLength, bytesToHex(data));
-                if (command == 0x49 && payloadLength >= 8 && data.length >= 14) {
-                    int width = (data[6] & 0xFF) | ((data[7] & 0xFF) << 8);
-                    int height = (data[8] & 0xFF) | ((data[9] & 0xFF) << 8);
-                    int backgroundSupport = (data[10] & 0xFF) | ((data[11] & 0xFF) << 8);
-                    int backgroundState = (data[12] & 0xFF) | ((data[13] & 0xFF) << 8);
-                    detail += String.format(Locale.US,
-                            " | video=%dx%d background_support=%d background_state=%d",
-                            width, height, backgroundSupport, backgroundState);
-                }
-                String responseDetail = detail;
-                runOnUiThread(() -> append(responseDetail));
+            if (E05_SERVICE_UUID.equals(service) && E05_NOTIFY_UUID.equals(characteristic)) {
+                consumeA2dNotification(data);
             }
         }
 
@@ -257,6 +257,211 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             setStatus("RCSP connect failed: " + e.getMessage());
         }
+    }
+
+    private void chooseGif() {
+        if (!rcspConnected) {
+            setStatus("Connect through JieLi RCSP before uploading a GIF.");
+            return;
+        }
+        if (videoDialWidth <= 0 || videoDialHeight <= 0) {
+            setStatus("Query video-dial capabilities first (button 13).");
+            queryVideoDialInfo();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/gif");
+        startActivityForResult(intent, REQ_PICK_GIF);
+    }
+
+    private void processGifUri(Uri uri) {
+        if (!rcspConnected || videoDialWidth <= 0 || videoDialHeight <= 0) {
+            setStatus("The E05 connection or video-dial capabilities are unavailable.");
+            return;
+        }
+        if (gifTransferActive) {
+            setStatus("A GIF/video-dial transfer is already active.");
+            return;
+        }
+        gifTransferActive = true;
+        refreshButtons();
+        setStatus("Converting GIF to E05 MJPEG AVI...");
+        new Thread(() -> {
+            File aviFile = new File(getCacheDir(), "gif_" + (System.currentTimeMillis() / 1000L) + "_push.avi");
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IllegalStateException("Cannot open selected GIF.");
+                GifToAviConverter.convert(in, aviFile, videoDialWidth, videoDialHeight);
+                byte[] packageBytes = QixVideoPackage.build(
+                        aviFile, videoDialWidth, videoDialHeight, videoDialBackgroundSupport);
+                runOnUiThread(() -> {
+                    append("GIF converted: AVI=" + aviFile.length() + " bytes, Qix package="
+                            + packageBytes.length + " bytes, display=" + videoDialWidth + "x" + videoDialHeight
+                            + ", background_support=" + videoDialBackgroundSupport);
+                    startQixVideoTransfer(packageBytes);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    gifTransferActive = false;
+                    setStatus("GIF conversion failed: " + e.getMessage());
+                    append("GIF conversion failed: " + e);
+                    refreshButtons();
+                });
+            }
+        }, "E05-GIF-Convert").start();
+    }
+
+    private void startQixVideoTransfer(byte[] packageBytes) {
+        qixVideoTransfer = new QixA2dVideoTransfer(this::sendA2dFrame, new QixA2dVideoTransfer.Listener() {
+            @Override public void onProgress(int percent, int acknowledgedBytes, int totalBytes) {
+                trafficRecorder.record("QIX_A2D_VIDEO", "PHONE_TO_BADGE", "TRANSFER_PROGRESS",
+                        E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), null, percent,
+                        acknowledgedBytes + "/" + totalBytes);
+                runOnUiThread(() -> setStatus("GIF/video-dial upload: " + percent + "%"));
+            }
+
+            @Override public void onComplete() {
+                runOnUiThread(() -> {
+                    gifTransferActive = false;
+                    qixVideoTransfer = null;
+                    trafficRecorder.record("QIX_A2D_VIDEO", "BADGE_TO_PHONE", "TRANSFER_COMPLETE",
+                            E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), null, 100, null);
+                    setStatus("GIF/video-dial transfer completed. Verify playback on the E05.");
+                    append("Qix video-dial transfer completed.");
+                    refreshButtons();
+                });
+            }
+
+            @Override public void onError(String message) {
+                runOnUiThread(() -> {
+                    gifTransferActive = false;
+                    trafficRecorder.record("QIX_A2D_VIDEO", "LOCAL", "TRANSFER_ERROR",
+                            null, null, null, null, message);
+                    setStatus("GIF/video-dial transfer failed: " + message);
+                    append("Qix video-dial transfer failed: " + message);
+                    qixVideoTransfer = null;
+                    refreshButtons();
+                });
+            }
+        });
+        trafficRecorder.record("QIX_A2D_VIDEO", "PHONE_TO_BADGE", "TRANSFER_START",
+                E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), null, null,
+                "package_bytes=" + packageBytes.length);
+        if (!qixVideoTransfer.start(packageBytes)) {
+            gifTransferActive = false;
+            qixVideoTransfer = null;
+            refreshButtons();
+        }
+    }
+
+    private synchronized boolean sendA2dFrame(byte[] frame) {
+        if (!rcspConnected || rcspController == null || selected == null || frame == null
+                || a2dWriteQueueActive || !a2dWriteQueue.isEmpty()) return false;
+        for (int offset = 0; offset < frame.length; offset += 20) {
+            int end = Math.min(frame.length, offset + 20);
+            a2dWriteQueue.add(Arrays.copyOfRange(frame, offset, end));
+        }
+        a2dWriteQueueActive = true;
+        sendNextA2dWrite();
+        return true;
+    }
+
+    private synchronized void sendNextA2dWrite() {
+        byte[] fragment = a2dWriteQueue.peek();
+        if (fragment == null) {
+            a2dWriteQueueActive = false;
+            return;
+        }
+        boolean accepted = rcspController.getBtOperation().writeDataToBLEDevice(
+                selected, E05_SERVICE_UUID, E05_WRITE_UUID, fragment);
+        if (!accepted) {
+            a2dWriteQueue.clear();
+            a2dWriteQueueActive = false;
+            if (qixVideoTransfer != null) qixVideoTransfer.fail("BLE write characteristic rejected a data fragment.");
+            else runOnUiThread(() -> setStatus("E05 A2D BLE write was rejected."));
+        }
+    }
+
+    private synchronized void onA2dBleWriteStatus(byte[] data, int statusCode) {
+        if (!a2dWriteQueueActive || data == null) return;
+        byte[] expected = a2dWriteQueue.peek();
+        if (expected == null || !Arrays.equals(expected, data)) return;
+        if (statusCode != 0) {
+            a2dWriteQueue.clear();
+            a2dWriteQueueActive = false;
+            if (qixVideoTransfer != null) qixVideoTransfer.fail("BLE write failed with status " + statusCode);
+            else runOnUiThread(() -> setStatus("A2D BLE write failed: " + statusCode));
+            return;
+        }
+        a2dWriteQueue.poll();
+        if (a2dWriteQueue.isEmpty()) a2dWriteQueueActive = false;
+        else sendNextA2dWrite();
+    }
+
+    private synchronized void consumeA2dNotification(byte[] fragment) {
+        if (fragment == null || fragment.length == 0) return;
+        byte[] joined = new byte[a2dRxPending.length + fragment.length];
+        System.arraycopy(a2dRxPending, 0, joined, 0, a2dRxPending.length);
+        System.arraycopy(fragment, 0, joined, a2dRxPending.length, fragment.length);
+        int cursor = 0;
+        while (cursor < joined.length) {
+            while (cursor < joined.length && (joined[cursor] & 0xFF) != 0x9E) cursor++;
+            if (joined.length - cursor < 6) break;
+            int payloadLength = (joined[cursor + 4] & 0xFF) | ((joined[cursor + 5] & 0xFF) << 8);
+            if (payloadLength > 65500) {
+                cursor++;
+                continue;
+            }
+            int frameLength = payloadLength + 6;
+            if (joined.length - cursor < frameLength) break;
+            byte[] frame = Arrays.copyOfRange(joined, cursor, cursor + frameLength);
+            int checksum = 0;
+            for (int i = 2; i < frame.length; i++) checksum = (checksum + (frame[i] & 0xFF)) & 0xFF;
+            if (checksum != (frame[1] & 0xFF)) {
+                trafficRecorder.record("QIX_A2D", "BADGE_TO_PHONE", "CHECKSUM_ERROR",
+                        E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), frame, checksum,
+                        "frame_checksum=" + (frame[1] & 0xFF));
+                cursor++;
+                continue;
+            }
+            cursor += frameLength;
+            handleA2dFrame(frame);
+        }
+        a2dRxPending = Arrays.copyOfRange(joined, cursor, joined.length);
+        if (a2dRxPending.length > 65536) a2dRxPending = new byte[0];
+    }
+
+    private void handleA2dFrame(byte[] frame) {
+        if (frame.length < 6) return;
+        int command = frame[3] & 0xFF;
+        int payloadLength = (frame[4] & 0xFF) | ((frame[5] & 0xFF) << 8);
+        if (frame.length != payloadLength + 6) return;
+        byte[] payload = Arrays.copyOfRange(frame, 6, frame.length);
+        trafficRecorder.record("QIX_A2D", "BADGE_TO_PHONE", "FRAME",
+                E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), frame, null,
+                String.format(Locale.US, "command=0x%02X payload_length=%d", command, payloadLength));
+        if (command == 0x49 && payload.length >= 8) {
+            videoDialWidth = readUInt16LE(payload, 0);
+            videoDialHeight = readUInt16LE(payload, 2);
+            videoDialBackgroundSupport = readUInt16LE(payload, 4);
+            videoDialBackgroundState = readUInt16LE(payload, 6);
+            runOnUiThread(() -> {
+                setStatus("E05 video-dial mode: " + videoDialWidth + "x" + videoDialHeight
+                        + ", background support " + videoDialBackgroundSupport);
+                append("Video-dial info: " + videoDialWidth + "x" + videoDialHeight
+                        + ", background_support=" + videoDialBackgroundSupport
+                        + ", background_state=" + videoDialBackgroundState);
+                refreshButtons();
+            });
+        }
+        QixA2dVideoTransfer transfer = qixVideoTransfer;
+        if (transfer != null && (command == 0xC1 || command == 0xC3 || command == 0xC5)) {
+            transfer.onResponse(command, payload);
+        }
+    }
+
+    private int readUInt16LE(byte[] data, int offset) {
+        return (data[offset] & 0xFF) | ((data[offset + 1] & 0xFF) << 8);
     }
 
     private void choosePhoto() {
@@ -484,6 +689,7 @@ public class MainActivity extends Activity {
         photoUploadButton = addButton(root, "11. Upload photo to E05");
         a2dProbeButton = addButton(root, "12. Query E05 display size (A2D)");
         videoInfoButton = addButton(root, "13. Query video-dial capabilities");
+        gifUploadButton = addButton(root, "14. Upload animated GIF to E05");
         scanButton.setOnClickListener(v -> startScan());
         connectButton.setOnClickListener(v -> connectSelected());
         readButton.setOnClickListener(v -> readDeviceInformation());
@@ -497,6 +703,7 @@ public class MainActivity extends Activity {
         photoUploadButton.setOnClickListener(v -> choosePhoto());
         a2dProbeButton.setOnClickListener(v -> queryPictureSize());
         videoInfoButton.setOnClickListener(v -> queryVideoDialInfo());
+        gifUploadButton.setOnClickListener(v -> chooseGif());
         ScrollView scroll = new ScrollView(this);
         output = new TextView(this);
         output.setTextSize(13);
@@ -541,6 +748,8 @@ public class MainActivity extends Activity {
         if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive);
         if (a2dProbeButton != null) a2dProbeButton.setEnabled(rcspConnected);
         if (videoInfoButton != null) videoInfoButton.setEnabled(rcspConnected);
+        if (gifUploadButton != null) gifUploadButton.setEnabled(rcspConnected && !gifTransferActive
+                && videoDialWidth > 0 && videoDialHeight > 0);
     }
 
     private boolean hasBluetoothPermissions() {
@@ -1054,6 +1263,10 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_GIF) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) processGifUri(data.getData());
+            return;
+        }
         if (requestCode == REQ_PICK_PHOTO) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 try {
@@ -1120,6 +1333,7 @@ public class MainActivity extends Activity {
         if (rcspController != null) {
             try { rcspController.removeBTRcspEventCallback(rcspEventCallback); } catch (Exception ignored) {}
             try { rcspController.getBtOperation().unregisterBluetoothCallback(rcspBluetoothCallback); } catch (Exception ignored) {}
+            try { if (qixVideoTransfer != null) qixVideoTransfer.cancel(); } catch (Exception ignored) {}
             try { if (rcspConnected && selected != null) rcspController.disconnectDevice(selected); } catch (Exception ignored) {}
         }
     }
