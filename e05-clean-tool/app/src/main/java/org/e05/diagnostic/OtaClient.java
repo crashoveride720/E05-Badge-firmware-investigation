@@ -28,6 +28,8 @@ public final class OtaClient {
             "https://share-1304639232.cos.ap-shanghai.myqcloud.com/appconfig/qxOtaConfig.json";
     public static final String OTA_CHECK_URL = "https://www.zgntec.com/hy-cloud/app//upgrade";
     public static final String APP_VERSION = "2.9.9";
+    // ZRun's qxOtaConfig resolver uses update_mode="1" for the OTA model remap.
+    public static final String OTA_UPDATE_MODE = "1";
 
     private OtaClient() { }
 
@@ -92,7 +94,7 @@ public final class OtaClient {
                                             TrafficRecorder recorder) throws Exception {
         String normalizedVersion = normalizeVersion(currentFirmwareVersion);
         String configJson = fetchConfig(context, recorder);
-        ModelResolution resolution = resolveModel(configJson, serialNumber, normalizedVersion);
+        ModelResolution resolution = resolveModel(configJson, serialNumber, OTA_UPDATE_MODE);
         String resolvedModel = resolution.model;
 
         JSONObject request = new JSONObject();
@@ -263,8 +265,8 @@ public final class OtaClient {
         } catch (Exception assetError) {
             if (recorder != null) recorder.record("OTA", "LOCAL", "OTA_CONFIG_ASSET_MISSING",
                     null, null, null, null, assetError.getClass().getSimpleName() + ": " + assetError.getMessage());
-            // The clean app does not redistribute ZRun's asset. Continue with the unmodified
-            // device serial so the exact server response is still captured for analysis.
+            // The clean app bundles the recovered qxOtaConfig.json schema. If it is unavailable,
+            // continue with the raw serial so the server response is still captured for analysis.
             return "[]";
         }
     }
@@ -278,7 +280,7 @@ public final class OtaClient {
         }
     }
 
-    private static ModelResolution resolveModel(String configJson, int serialNumber, String firmwareVersion)
+    private static ModelResolution resolveModel(String configJson, int serialNumber, String updateMode)
             throws Exception {
         String serial = Integer.toString(serialNumber);
         String resolved = serial;
@@ -287,13 +289,12 @@ public final class OtaClient {
         for (int i = 0; i < configs.length(); i++) {
             JSONObject item = configs.optJSONObject(i);
             if (item == null) continue;
-            String currentSerial = item.optString("curSerial", item.optString("cur_serial", ""));
-            String mappedSerial = item.optString("newSerial", item.optString("new_serial", ""));
-            String mappedFirmware = item.optString("firmwareVersion",
-                    item.optString("firmware_version", ""));
-            if (serial.equals(currentSerial) && firmwareVersion.equals(mappedFirmware)
-                    && !mappedSerial.isEmpty()) {
-                // ZRun matches both serial and exact firmware version; the last match wins.
+            String currentSerial = item.optString("cur_serial", item.optString("curSerial", ""));
+            String mappedSerial = item.optString("new_serial", item.optString("newSerial", ""));
+            String mappedMode = item.optString("update_mode", item.optString("updateMode", ""));
+            if (serial.equals(currentSerial) && updateMode.equals(mappedMode) && !mappedSerial.isEmpty()) {
+                // DEX-confirmed resolver: match curSerial + updateMode, return newSerial;
+                // the original loop retains the last matching entry.
                 resolved = mappedSerial;
                 matched = true;
             }
