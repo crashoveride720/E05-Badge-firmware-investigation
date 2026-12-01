@@ -658,3 +658,10 @@ The model remapping data class in the APK has the fields `curSerial`, `newSerial
 - The Qix C0–C5 transfer manager is retained only for video-dial media upload. It must not be selected as a firmware update transport.
 
 No live E05 bind response, successful OTA server response, firmware URL, firmware binary, or firmware flash has yet been verified. CI success only proves that the APK compiles and passes the configured static permission checks.
+
+
+### Qix OTA manager bridge correction
+
+Further DEX inspection established that the E05 updater uses `com.qix.library.ota.OTAManager`, which subclasses JieLi `BluetoothOTAManager`. Its constructor configures priority 0, reconnect disabled, authentication enabled, MTU 20, no MTU renegotiation, no JL-server mode, and a 5-second RCSP authentication timeout. It routes OTA bytes through Qix `BluetoothHelper.writeDataToDevice`.
+
+The clean app's `E05JieliOtaManager` now mirrors the recovered configuration. Its transport adapter routes data through `RCSPController.sendDataToDevice` instead of the original Qix helper; that equivalence has not been tested on the physical E05. The old `startQixFirmwareUpdate` implementation that reused the video-dial C0–C5 media protocol for firmware has been removed. Firmware flashing remains disabled.
