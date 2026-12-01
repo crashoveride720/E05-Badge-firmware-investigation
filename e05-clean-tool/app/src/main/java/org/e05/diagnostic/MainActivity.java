@@ -640,8 +640,7 @@ public class MainActivity extends Activity {
         byte[] frame = buildA2dFrame(0x49, new byte[0], true);
         trafficRecorder.record("QIX_A2D", "PHONE_TO_BADGE", "QUERY_VIDEO_DIAL_INFO",
                 E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), frame, null, selected.getAddress());
-        boolean queued = rcspController.getBtOperation().writeDataToBLEDevice(
-                selected, E05_SERVICE_UUID, E05_WRITE_UUID, frame);
+        boolean queued = sendA2dFrame(frame);
         append("Video-dial capability query " + (queued ? "queued" : "rejected")
                 + ": " + bytesToHex(frame));
         setStatus(queued ? "Video-dial capability query sent; waiting for E05 response."
