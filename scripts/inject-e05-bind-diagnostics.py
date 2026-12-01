@@ -35,10 +35,12 @@ if not directive:
     raise SystemExit("Could not find .locals/.registers directive; refusing unsafe register allocation")
 
 kind, count = directive.group(1), int(directive.group(2))
-replacement = f".{kind} {count + 2}"
-body = body[:directive.start()] + replacement + body[directive.end():]
+if kind == "locals" and count < 2:
+    raise SystemExit("Method has fewer than two local registers; refusing unsafe scratch-register use")
 
-# p0 remains the original byte[] parameter alias when local registers are added.
+# Use the method's existing v0/v1 scratch registers before its original instructions.
+# Do not increase .locals/.registers: this preserves parameter aliases and avoids
+# shifting high register operands in the original method.
 hook = (
     '\n    const-string v0, "E05DIAG_BIND_RX"\n'
     '    invoke-static {p0}, Ljava/util/Arrays;->toString([B)Ljava/lang/String;\n'
@@ -46,10 +48,8 @@ hook = (
     '    invoke-static {v0, v1}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I\n'
     '    move-result v0\n'
 )
-# Insert immediately after the register declaration and before the original first instruction.
-body = body[:directive.start()] + body[directive.start():]  # retain updated offsets
-new_directive = re.search(r"(?m)^\s*\.(locals|registers)\s+\d+\s*$", body)
-insert_at = new_directive.end()
+# Insert immediately after the unchanged register declaration and before the first instruction.
+insert_at = directive.end()
 body = body[:insert_at] + hook + body[insert_at:]
 text = text[:method.end()] + body + text[end:]
 path.write_text(text, encoding="utf-8")
