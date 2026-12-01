@@ -1,0 +1,291 @@
+package org.e05.diagnostic;
+
+import android.content.Context;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/** Recreates ZRun 2.9.9 Qix OTA config resolution, check request, and firmware download. */
+public final class OtaClient {
+    public static final String CONFIG_URL =
+            "https://share-1304639232.cos.ap-shanghai.myqcloud.com/appconfig/qxOtaConfig.json";
+    public static final String OTA_CHECK_URL = "https://www.zgntec.com/hy-cloud/app//upgrade";
+    public static final String APP_VERSION = "2.9.9";
+    public static final String OTA_UPDATE_MODE = "1";
+
+    private OtaClient() { }
+
+    public static final class CheckResult {
+        public final String resolvedModel;
+        public final String firmwareVersion;
+        public final String requestJson;
+        public final String responseJson;
+        public final String responseCode;
+        public final String message;
+        public final String downloadAddress;
+        public final String upgradeTitle;
+        public final String upgradeVersion;
+        public final String upgradeSize;
+        public final String upgradeContent;
+
+        CheckResult(String resolvedModel, String firmwareVersion, String requestJson,
+                    String responseJson, String responseCode, String message,
+                    String downloadAddress, String upgradeTitle, String upgradeVersion,
+                    String upgradeSize, String upgradeContent) {
+            this.resolvedModel = resolvedModel;
+            this.firmwareVersion = firmwareVersion;
+            this.requestJson = requestJson;
+            this.responseJson = responseJson;
+            this.responseCode = responseCode;
+            this.message = message;
+            this.downloadAddress = downloadAddress;
+            this.upgradeTitle = upgradeTitle;
+            this.upgradeVersion = upgradeVersion;
+            this.upgradeSize = upgradeSize;
+            this.upgradeContent = upgradeContent;
+        }
+
+        public boolean hasDownload() {
+            return downloadAddress != null && !downloadAddress.trim().isEmpty();
+        }
+    }
+
+    public static final class DownloadResult {
+        public final File file;
+        public final long bytes;
+        public final String sha256;
+        public final String contentType;
+        public final int httpStatus;
+
+        DownloadResult(File file, long bytes, String sha256, String contentType, int httpStatus) {
+            this.file = file;
+            this.bytes = bytes;
+            this.sha256 = sha256;
+            this.contentType = contentType;
+            this.httpStatus = httpStatus;
+        }
+    }
+
+    public static CheckResult checkFirmware(Context context, int serialNumber,
+                                            String currentFirmwareVersion,
+                                            TrafficRecorder recorder) throws Exception {
+        String normalizedVersion = normalizeVersion(currentFirmwareVersion);
+        String configJson = fetchConfig(context, recorder);
+        String resolvedModel = resolveModel(configJson, serialNumber, OTA_UPDATE_MODE);
+        if (resolvedModel == null || resolvedModel.trim().isEmpty()) {
+            throw new IllegalStateException("No Qix OTA serial mapping exists for device serial "
+                    + Integer.toUnsignedString(serialNumber) + " and update mode " + OTA_UPDATE_MODE + ".");
+        }
+
+        JSONObject request = new JSONObject();
+        request.put("model", resolvedModel);
+        request.put("type", "OTA");
+        request.put("version", normalizedVersion);
+        request.put("appversion", APP_VERSION);
+        byte[] requestBytes = request.toString().getBytes(StandardCharsets.UTF_8);
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Content-Type", "application/json; charset=UTF-8");
+        headers.put("Accept", "application/json");
+        if (recorder != null) recorder.recordHttpRequest("POST", OTA_CHECK_URL, headers, requestBytes);
+
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(OTA_CHECK_URL).openConnection();
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(20000);
+            connection.setReadTimeout(30000);
+            connection.setInstanceFollowRedirects(true);
+            connection.setDoOutput(true);
+            for (Map.Entry<String, String> header : headers.entrySet()) {
+                connection.setRequestProperty(header.getKey(), header.getValue());
+            }
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(requestBytes);
+                output.flush();
+            }
+            int status = connection.getResponseCode();
+            byte[] responseBytes = readAll(status >= 400
+                    ? connection.getErrorStream() : connection.getInputStream());
+            Map<String, String> responseHeaders = flattenHeaders(connection.getHeaderFields());
+            if (recorder != null) recorder.recordHttpResponse("POST", OTA_CHECK_URL,
+                    status, responseHeaders, responseBytes);
+            String responseText = new String(responseBytes, StandardCharsets.UTF_8);
+            if (status < 200 || status >= 300) {
+                throw new IllegalStateException("OTA check HTTP " + status + ": " + responseText);
+            }
+            JSONObject root = new JSONObject(responseText);
+            String code = root.optString("code", "");
+            String message = root.optString("msg", "");
+            JSONObject body = root.optJSONObject("body");
+            if (body == null) body = root.optJSONObject("data");
+            String download = body == null ? "" : body.optString("download_address", "");
+            String title = body == null ? "" : body.optString("upgradeTitle", "");
+            String version = body == null ? "" : body.optString("upgradeVersion", "");
+            String size = body == null ? "" : body.optString("upgradeSize", "");
+            String description = body == null ? "" : body.optString("upgradeContent", "");
+            return new CheckResult(resolvedModel, normalizedVersion, request.toString(),
+                    responseText, code, message, download, title, version, size, description);
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    public static DownloadResult downloadFirmware(String downloadAddress, File destination,
+                                                   TrafficRecorder recorder) throws Exception {
+        if (downloadAddress == null || downloadAddress.trim().isEmpty()) {
+            throw new IllegalArgumentException("Firmware download URL is empty.");
+        }
+        if (destination == null) throw new IllegalArgumentException("Firmware destination is missing.");
+        URL url = new URL(downloadAddress);
+        Map<String, String> requestHeaders = new HashMap<>();
+        requestHeaders.put("Accept", "*/*");
+        if (recorder != null) recorder.recordHttpRequest("GET", url.toString(), requestHeaders, null);
+
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) url.openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(20000);
+            connection.setReadTimeout(60000);
+            connection.setInstanceFollowRedirects(true);
+            connection.setRequestProperty("Accept", "*/*");
+            int status = connection.getResponseCode();
+            Map<String, String> responseHeaders = flattenHeaders(connection.getHeaderFields());
+            if (recorder != null) recorder.recordHttpResponse("GET", url.toString(),
+                    status, responseHeaders, null);
+            if (status < 200 || status >= 300) {
+                byte[] error = readAll(connection.getErrorStream());
+                throw new IllegalStateException("Firmware download HTTP " + status + ": "
+                        + new String(error, StandardCharsets.UTF_8));
+            }
+            File parent = destination.getParentFile();
+            if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                throw new IllegalStateException("Cannot create firmware cache directory.");
+            }
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            long count = 0;
+            try (InputStream input = connection.getInputStream();
+                 FileOutputStream output = new FileOutputStream(destination)) {
+                byte[] buffer = new byte[32768];
+                int read;
+                while ((read = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, read);
+                    digest.update(buffer, 0, read);
+                    count += read;
+                }
+                output.flush();
+            }
+            String sha256 = toHex(digest.digest());
+            String contentType = connection.getContentType();
+            if (recorder != null) recorder.record("HTTP", "SERVER_TO_PHONE", "FIRMWARE_FILE_SAVED",
+                    null, null, null, status, "url=" + url + ", bytes=" + count
+                            + ", sha256=" + sha256 + ", content_type=" + contentType
+                            + ", cache_file=" + destination.getName());
+            return new DownloadResult(destination, count, sha256, contentType, status);
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private static String fetchConfig(Context context, TrafficRecorder recorder) throws Exception {
+        HttpURLConnection connection = null;
+        try {
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Accept", "application/json");
+            if (recorder != null) recorder.recordHttpRequest("GET", CONFIG_URL, headers, null);
+            connection = (HttpURLConnection) new URL(CONFIG_URL).openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(15000);
+            connection.setInstanceFollowRedirects(true);
+            connection.setRequestProperty("Accept", "application/json");
+            int status = connection.getResponseCode();
+            byte[] body = readAll(status >= 400 ? connection.getErrorStream() : connection.getInputStream());
+            if (recorder != null) recorder.recordHttpResponse("GET", CONFIG_URL, status,
+                    flattenHeaders(connection.getHeaderFields()), body);
+            if (status >= 200 && status < 300 && body.length > 0) {
+                String json = new String(body, StandardCharsets.UTF_8);
+                new JSONArray(json); // Validate before accepting the online configuration.
+                return json;
+            }
+        } catch (Exception ignored) {
+            // The original ZRun app falls back to its bundled qxOtaConfig.json asset.
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+        try (InputStream input = context.getAssets().open("qxOtaConfig.json")) {
+            return new String(readAll(input), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static String resolveModel(String configJson, int serialNumber, String updateMode) throws Exception {
+        JSONArray configs = new JSONArray(configJson);
+        String serial = Integer.toString(serialNumber);
+        String resolved = null;
+        for (int i = 0; i < configs.length(); i++) {
+            JSONObject item = configs.optJSONObject(i);
+            if (item == null) continue;
+            if (serial.equals(item.optString("cur_serial", ""))
+                    && updateMode.equals(item.optString("update_mode", ""))) {
+                // ZRun iterates the complete list and retains the last matching newSerial.
+                resolved = item.optString("new_serial", resolved);
+            }
+        }
+        return resolved;
+    }
+
+    private static String normalizeVersion(String version) {
+        if (version == null) throw new IllegalArgumentException("Device firmware version is missing.");
+        String[] parts = version.trim().split("\\.");
+        if (parts.length != 3) {
+            throw new IllegalArgumentException("ZRun requires a three-part firmware version; device reported '"
+                    + version + "'.");
+        }
+        for (String part : parts) {
+            if (part.trim().isEmpty()) throw new IllegalArgumentException("Invalid firmware version: " + version);
+        }
+        return parts[0].trim() + "." + parts[1].trim() + "." + parts[2].trim();
+    }
+
+    private static byte[] readAll(InputStream input) throws Exception {
+        if (input == null) return new byte[0];
+        try (InputStream in = input; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[16384];
+            int read;
+            while ((read = in.read(buffer)) != -1) output.write(buffer, 0, read);
+            return output.toByteArray();
+        }
+    }
+
+    private static Map<String, String> flattenHeaders(Map<String, List<String>> headers) {
+        Map<String, String> result = new HashMap<>();
+        if (headers == null) return result;
+        for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+            if (entry.getKey() == null) continue;
+            List<String> values = entry.getValue();
+            result.put(entry.getKey(), values == null ? "" : String.join(",", values));
+        }
+        return result;
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder value = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) value.append(String.format(Locale.US, "%02x", b & 0xFF));
+        return value.toString();
+    }
+}
