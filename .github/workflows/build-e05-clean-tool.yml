@@ -45,6 +45,17 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Fetch pinned JieLi RCSP SDK
+        run: |
+          set -euo pipefail
+          mkdir -p e05-clean-tool/app/libs
+          base="https://raw.githubusercontent.com/Jieli-Tech/Android-JL_Bluetooth/6293873b641ffd8d461773873ecedef1a9d9038d/libs"
+          curl --fail --location --retry 4 --retry-all-errors "$base/jl_bluetooth_rcsp_V4.2.0_40250-release.aar" -o e05-clean-tool/app/libs/jl_bluetooth_rcsp.aar
+          curl --fail --location --retry 4 --retry-all-errors "$base/jldecryption_v0.4-release.aar" -o e05-clean-tool/app/libs/jldecryption.aar
+          unzip -t e05-clean-tool/app/libs/jl_bluetooth_rcsp.aar
+          unzip -t e05-clean-tool/app/libs/jldecryption.aar
+          mkdir -p output
+          sha256sum e05-clean-tool/app/libs/*.aar | tee output-sdk-sha256.txt
       - name: Build APK
         run: |
           set -euo pipefail
@@ -81,5 +92,6 @@ jobs:
             output/package-info.txt
             output/permissions.txt
             output/SHA256SUMS.txt
+            output-sdk-sha256.txt
           if-no-files-found: error
           retention-days: 30

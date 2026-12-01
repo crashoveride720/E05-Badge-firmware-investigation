@@ -1,0 +1,1355 @@
+package org.e05.diagnostic;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.PendingIntent;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.bluetooth.BluetoothStatusCodes;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
+import android.content.Intent;
+import android.content.Context;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbDeviceConnection;
+import android.hardware.usb.UsbManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.jieli.bluetooth.bean.BluetoothOption;
+import com.jieli.bluetooth.bean.file.op.CreateFileParam;
+import com.jieli.bluetooth.constant.BluetoothConstant;
+import com.jieli.bluetooth.constant.StateCode;
+import com.jieli.bluetooth.impl.rcsp.RCSPController;
+import com.jieli.bluetooth.impl.rcsp.file.FileOpImpl;
+import com.jieli.bluetooth.interfaces.bluetooth.BluetoothCallbackImpl;
+import com.jieli.bluetooth.interfaces.rcsp.callback.BTRcspEventCallback;
+import com.jieli.bluetooth.interfaces.rcsp.callback.OnTaskStateListener;
+import com.jieli.bluetooth.utils.JL_Log;
+import com.jieli.filebrowse.bean.SDCardBean;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Queue;
+import java.util.UUID;
+
+public class MainActivity extends Activity {
+    private static final int REQ_PERMS = 40;
+    private static final int REQ_SAVE_DUMP = 41;
+    private static final int REQ_SAVE_FIRMWARE = 42;
+    private static final int REQ_SAVE_USB = 43;
+    private static final int REQ_SAVE_TRAFFIC = 44;
+    private static final int REQ_PICK_PHOTO = 45;
+    private static final int REQ_PICK_GIF = 46;
+    private static final UUID E05_SERVICE_UUID = UUID.fromString("c2e6fd00-e966-1000-8000-bef9c223df6a");
+    private static final UUID E05_WRITE_UUID = UUID.fromString("c2e6fd02-e966-1000-8000-bef9c223df6a");
+    private static final UUID E05_NOTIFY_UUID = UUID.fromString("c2e6fd01-e966-1000-8000-bef9c223df6a");
+    private static final String ACTION_USB_PERMISSION = "org.e05.diagnostic.USB_PERMISSION";
+    private static final String E05_SERVICE = "c2e6fd00-e966-1000-8000-bef9c223df6a";
+    private static final UUID DEVICE_INFO_SERVICE = UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb");
+    private static final UUID BATTERY_SERVICE = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
+    private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Map<String, BluetoothDevice> discovered = new ConcurrentHashMap<>();
+    private final Map<String, String> values = new LinkedHashMap<>();
+    private final List<BluetoothGattCharacteristic> readQueue = new ArrayList<>();
+    private final Queue<BluetoothGattDescriptor> descriptorQueue = new ArrayDeque<>();
+    private final ByteArrayOutputStream proprietaryCapture = new ByteArrayOutputStream();
+    private BluetoothAdapter adapter;
+    private UsbManager usbManager;
+    private UsbDevice usbDevice;
+    private UsbMassStorageReader.Result usbResult;
+    private Button usbInspectButton, usbExportButton;
+    private Button trafficToggleButton, trafficSaveButton;
+    private Button rcspConnectButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton;
+    private int a2dSequence;
+    private int videoDialWidth;
+    private int videoDialHeight;
+    private int videoDialBackgroundSupport;
+    private int videoDialBackgroundState;
+    private boolean gifTransferActive;
+    private QixA2dVideoTransfer qixVideoTransfer;
+    private byte[] a2dRxPending = new byte[0];
+    private final Queue<byte[]> a2dWriteQueue = new ArrayDeque<>();
+    private boolean a2dWriteQueueActive;
+    private RCSPController rcspController;
+    private boolean rcspConnected;
+    private boolean photoTransferActive;
+    private final TrafficRecorder trafficRecorder = new TrafficRecorder();
+    private boolean usbReceiverRegistered;
+    private BluetoothLeScanner scanner;
+    private BluetoothGatt gatt;
+    private BluetoothDevice selected;
+    private TextView status;
+    private TextView output;
+    private Button scanButton, connectButton, readButton, dumpButton, firmwareButton;
+    private boolean scanning;
+    private boolean connected;
+    private int readIndex;
+    private boolean initialReadsStarted;
+
+    private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            String action = intent.getAction();
+            if (ACTION_USB_PERMISSION.equals(action)) {
+                UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                if (granted && device != null) readUsbStorage(device);
+                else setStatus("USB permission was not granted.");
+            } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                UsbDevice detached = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                if (usbDevice != null && detached != null && usbDevice.getDeviceId() == detached.getDeviceId()) {
+                    usbResult = null; usbDevice = null;
+                    append("USB device disconnected. Keep the E05 display awake during storage reads.");
+                    refreshButtons();
+                }
+            }
+        }
+    };
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        buildUi();
+        BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
+        adapter = manager == null ? null : manager.getAdapter();
+        usbManager = (UsbManager) getSystemService(USB_SERVICE);
+        initializeRcsp();
+        IntentFilter usbFilter = new IntentFilter(ACTION_USB_PERMISSION);
+        usbFilter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbReceiver, usbFilter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(usbReceiver, usbFilter);
+        usbReceiverRegistered = true;
+        setStatus("Ready. This build contains no advertising or analytics SDKs.");
+        append("Firmware export is a raw capture of bytes the badge exposes. A complete firmware image is not yet verified.");
+        refreshButtons();
+    }
+
+    private void initializeRcsp() {
+        try {
+            BluetoothOption option = BluetoothOption.createDefaultOption()
+                    .setPriority(BluetoothOption.PREFER_BLE)
+                    .setMandatoryUseBLE(true)
+                    .setUseDeviceAuth(true)
+                    .setMtu(BluetoothConstant.BLE_MTU_MAX)
+                    .setBleScanMode(2);
+            if (!RCSPController.isInit()) RCSPController.init(getApplicationContext(), option);
+            rcspController = RCSPController.getInstance();
+            rcspController.addBTRcspEventCallback(rcspEventCallback);
+            rcspController.getBtOperation().registerBluetoothCallback(rcspBluetoothCallback);
+            JL_Log.setTagPrefix("E05");
+            JL_Log.setLogOutput(line -> trafficRecorder.record("JIE LI SDK", "BIDIRECTIONAL",
+                    "SDK_LOG", null, null, line == null ? null : line.getBytes(StandardCharsets.UTF_8), null, null));
+            append("JieLi RCSP SDK initialized. SDK logs and received BLE data are included in traffic capture.");
+        } catch (Exception e) {
+            append("JieLi RCSP initialization failed: " + e.getMessage());
+        }
+    }
+
+    private final BTRcspEventCallback rcspEventCallback = new BTRcspEventCallback() {
+        @Override public void onConnection(BluetoothDevice device, int state) {
+            trafficRecorder.record("JIE LI RCSP", "LOCAL", "CONNECTION_STATE", null, null, null, state,
+                    device == null ? null : device.getAddress());
+            runOnUiThread(() -> {
+                rcspConnected = state == StateCode.CONNECTION_OK;
+                if (!rcspConnected) {
+                    videoDialWidth = 0;
+                    videoDialHeight = 0;
+                    videoDialBackgroundSupport = 0;
+                    videoDialBackgroundState = 0;
+                    a2dRxPending = new byte[0];
+                    a2dWriteQueue.clear();
+                    a2dWriteQueueActive = false;
+                }
+                setStatus(rcspConnected ? "JieLi RCSP connected. Internal storage is available for upload."
+                        : "JieLi RCSP connection state: " + state);
+                append("RCSP connection state=" + state + (device == null ? "" : " device=" + device.getAddress()));
+                refreshButtons();
+            });
+        }
+
+    };
+
+    private final BluetoothCallbackImpl rcspBluetoothCallback = new BluetoothCallbackImpl() {
+        @Override public void onBleWriteStatus(BluetoothDevice device, UUID service, UUID characteristic,
+                                               byte[] data, int status) {
+            trafficRecorder.record("BLE/RCSP", "PHONE_TO_BADGE", "WRITE",
+                    service == null ? null : service.toString(),
+                    characteristic == null ? null : characteristic.toString(), data, status,
+                    device == null ? null : device.getAddress());
+            if (E05_SERVICE_UUID.equals(service) && E05_WRITE_UUID.equals(characteristic)) {
+                onA2dBleWriteStatus(data, status);
+            }
+        }
+
+        @Override public void onBleDataNotification(BluetoothDevice device, UUID service,
+                                                     UUID characteristic, byte[] data) {
+            trafficRecorder.record("BLE/RCSP", "BADGE_TO_PHONE", "NOTIFICATION",
+                    service == null ? null : service.toString(),
+                    characteristic == null ? null : characteristic.toString(), data, 0,
+                    device == null ? null : device.getAddress());
+            if (E05_SERVICE_UUID.equals(service) && E05_NOTIFY_UUID.equals(characteristic)) {
+                consumeA2dNotification(data);
+            }
+        }
+
+        @Override public void onSppDataNotification(BluetoothDevice device, byte[] data) {
+            trafficRecorder.record("SPP/RCSP", "BADGE_TO_PHONE", "NOTIFICATION",
+                    null, null, data, 0, device == null ? null : device.getAddress());
+        }
+    };
+
+    private void connectRcsp() {
+        if (!hasBluetoothPermissions()) {
+            requestBluetoothPermissions();
+            return;
+        }
+        if (selected == null || rcspController == null) {
+            setStatus("Scan for the E05 first.");
+            return;
+        }
+        try {
+            if (gatt != null) {
+                try { gatt.disconnect(); } catch (Exception ignored) { }
+                try { gatt.close(); } catch (Exception ignored) { }
+                gatt = null;
+                connected = false;
+            }
+            rcspConnected = false;
+            a2dSequence = 0;
+            a2dRxPending = new byte[0];
+            a2dWriteQueue.clear();
+            a2dWriteQueueActive = false;
+            videoDialWidth = 0;
+            videoDialHeight = 0;
+            videoDialBackgroundSupport = 0;
+            videoDialBackgroundState = 0;
+            refreshButtons();
+            setStatus("Connecting through JieLi RCSP...");
+            trafficRecorder.record("JIE LI RCSP", "PHONE_TO_BADGE", "CONNECT_REQUEST",
+                    null, null, null, null, selected.getAddress());
+            rcspController.connectDevice(selected, BluetoothConstant.PROTOCOL_TYPE_BLE);
+        } catch (Exception e) {
+            setStatus("RCSP connect failed: " + e.getMessage());
+        }
+    }
+
+    private void chooseGif() {
+        if (!rcspConnected) {
+            setStatus("Connect through JieLi RCSP before uploading a GIF.");
+            return;
+        }
+        if (videoDialWidth <= 0 || videoDialHeight <= 0) {
+            setStatus("Query video-dial capabilities first (button 13).");
+            queryVideoDialInfo();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/gif");
+        startActivityForResult(intent, REQ_PICK_GIF);
+    }
+
+    private void processGifUri(Uri uri) {
+        if (!rcspConnected || videoDialWidth <= 0 || videoDialHeight <= 0) {
+            setStatus("The E05 connection or video-dial capabilities are unavailable.");
+            return;
+        }
+        if (gifTransferActive) {
+            setStatus("A GIF/video-dial transfer is already active.");
+            return;
+        }
+        gifTransferActive = true;
+        refreshButtons();
+        setStatus("Converting GIF to E05 MJPEG AVI...");
+        new Thread(() -> {
+            File aviFile = new File(getCacheDir(), "gif_" + (System.currentTimeMillis() / 1000L) + "_push.avi");
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IllegalStateException("Cannot open selected GIF.");
+                GifToAviConverter.convert(in, aviFile, videoDialWidth, videoDialHeight);
+                byte[] packageBytes = QixVideoPackage.build(
+                        aviFile, videoDialWidth, videoDialHeight, videoDialBackgroundSupport);
+                runOnUiThread(() -> {
+                    append("GIF converted: AVI=" + aviFile.length() + " bytes, Qix package="
+                            + packageBytes.length + " bytes, display=" + videoDialWidth + "x" + videoDialHeight
+                            + ", background_support=" + videoDialBackgroundSupport);
+                    startQixVideoTransfer(packageBytes);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    gifTransferActive = false;
+                    setStatus("GIF conversion failed: " + e.getMessage());
+                    append("GIF conversion failed: " + e);
+                    refreshButtons();
+                });
+            }
+        }, "E05-GIF-Convert").start();
+    }
+
+    private void startQixVideoTransfer(byte[] packageBytes) {
+        qixVideoTransfer = new QixA2dVideoTransfer(this::sendA2dFrame, new QixA2dVideoTransfer.Listener() {
+            @Override public void onProgress(int percent, int acknowledgedBytes, int totalBytes) {
+                trafficRecorder.record("QIX_A2D_VIDEO", "PHONE_TO_BADGE", "TRANSFER_PROGRESS",
+                        E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), null, percent,
+                        acknowledgedBytes + "/" + totalBytes);
+                runOnUiThread(() -> setStatus("GIF/video-dial upload: " + percent + "%"));
+            }
+
+            @Override public void onComplete() {
+                runOnUiThread(() -> {
+                    gifTransferActive = false;
+                    qixVideoTransfer = null;
+                    trafficRecorder.record("QIX_A2D_VIDEO", "BADGE_TO_PHONE", "TRANSFER_COMPLETE",
+                            E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), null, 100, null);
+                    setStatus("GIF/video-dial transfer completed. Verify playback on the E05.");
+                    append("Qix video-dial transfer completed.");
+                    refreshButtons();
+                });
+            }
+
+            @Override public void onError(String message) {
+                runOnUiThread(() -> {
+                    gifTransferActive = false;
+                    trafficRecorder.record("QIX_A2D_VIDEO", "LOCAL", "TRANSFER_ERROR",
+                            null, null, null, null, message);
+                    setStatus("GIF/video-dial transfer failed: " + message);
+                    append("Qix video-dial transfer failed: " + message);
+                    qixVideoTransfer = null;
+                    refreshButtons();
+                });
+            }
+        });
+        trafficRecorder.record("QIX_A2D_VIDEO", "PHONE_TO_BADGE", "TRANSFER_START",
+                E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), null, null,
+                "package_bytes=" + packageBytes.length);
+        if (!qixVideoTransfer.start(packageBytes)) {
+            gifTransferActive = false;
+            qixVideoTransfer = null;
+            refreshButtons();
+        }
+    }
+
+    private synchronized boolean sendA2dFrame(byte[] frame) {
+        if (!rcspConnected || rcspController == null || selected == null || frame == null
+                || a2dWriteQueueActive || !a2dWriteQueue.isEmpty()) return false;
+        for (int offset = 0; offset < frame.length; offset += 20) {
+            int end = Math.min(frame.length, offset + 20);
+            a2dWriteQueue.add(Arrays.copyOfRange(frame, offset, end));
+        }
+        a2dWriteQueueActive = true;
+        sendNextA2dWrite();
+        return true;
+    }
+
+    private synchronized void sendNextA2dWrite() {
+        byte[] fragment = a2dWriteQueue.peek();
+        if (fragment == null) {
+            a2dWriteQueueActive = false;
+            return;
+        }
+        boolean accepted = rcspController.getBtOperation().writeDataToBLEDevice(
+                selected, E05_SERVICE_UUID, E05_WRITE_UUID, fragment);
+        if (!accepted) {
+            a2dWriteQueue.clear();
+            a2dWriteQueueActive = false;
+            if (qixVideoTransfer != null) qixVideoTransfer.fail("BLE write characteristic rejected a data fragment.");
+            else runOnUiThread(() -> setStatus("E05 A2D BLE write was rejected."));
+        }
+    }
+
+    private synchronized void onA2dBleWriteStatus(byte[] data, int statusCode) {
+        if (!a2dWriteQueueActive || data == null) return;
+        byte[] expected = a2dWriteQueue.peek();
+        if (expected == null || !Arrays.equals(expected, data)) return;
+        if (statusCode != 0) {
+            a2dWriteQueue.clear();
+            a2dWriteQueueActive = false;
+            if (qixVideoTransfer != null) qixVideoTransfer.fail("BLE write failed with status " + statusCode);
+            else runOnUiThread(() -> setStatus("A2D BLE write failed: " + statusCode));
+            return;
+        }
+        a2dWriteQueue.poll();
+        if (a2dWriteQueue.isEmpty()) a2dWriteQueueActive = false;
+        else sendNextA2dWrite();
+    }
+
+    private synchronized void consumeA2dNotification(byte[] fragment) {
+        if (fragment == null || fragment.length == 0) return;
+        byte[] joined = new byte[a2dRxPending.length + fragment.length];
+        System.arraycopy(a2dRxPending, 0, joined, 0, a2dRxPending.length);
+        System.arraycopy(fragment, 0, joined, a2dRxPending.length, fragment.length);
+        int cursor = 0;
+        while (cursor < joined.length) {
+            while (cursor < joined.length && (joined[cursor] & 0xFF) != 0x9E) cursor++;
+            if (joined.length - cursor < 6) break;
+            int payloadLength = (joined[cursor + 4] & 0xFF) | ((joined[cursor + 5] & 0xFF) << 8);
+            if (payloadLength > 65500) {
+                cursor++;
+                continue;
+            }
+            int frameLength = payloadLength + 6;
+            if (joined.length - cursor < frameLength) break;
+            byte[] frame = Arrays.copyOfRange(joined, cursor, cursor + frameLength);
+            int checksum = 0;
+            for (int i = 2; i < frame.length; i++) checksum = (checksum + (frame[i] & 0xFF)) & 0xFF;
+            if (checksum != (frame[1] & 0xFF)) {
+                trafficRecorder.record("QIX_A2D", "BADGE_TO_PHONE", "CHECKSUM_ERROR",
+                        E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), frame, checksum,
+                        "frame_checksum=" + (frame[1] & 0xFF));
+                cursor++;
+                continue;
+            }
+            cursor += frameLength;
+            handleA2dFrame(frame);
+        }
+        a2dRxPending = Arrays.copyOfRange(joined, cursor, joined.length);
+        if (a2dRxPending.length > 65536) a2dRxPending = new byte[0];
+    }
+
+    private void handleA2dFrame(byte[] frame) {
+        if (frame.length < 6) return;
+        int command = frame[3] & 0xFF;
+        int payloadLength = (frame[4] & 0xFF) | ((frame[5] & 0xFF) << 8);
+        if (frame.length != payloadLength + 6) return;
+        byte[] payload = Arrays.copyOfRange(frame, 6, frame.length);
+        trafficRecorder.record("QIX_A2D", "BADGE_TO_PHONE", "FRAME",
+                E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), frame, null,
+                String.format(Locale.US, "command=0x%02X payload_length=%d", command, payloadLength));
+        if (command == 0x49 && payload.length >= 8) {
+            videoDialWidth = readUInt16LE(payload, 0);
+            videoDialHeight = readUInt16LE(payload, 2);
+            videoDialBackgroundSupport = readUInt16LE(payload, 4);
+            videoDialBackgroundState = readUInt16LE(payload, 6);
+            runOnUiThread(() -> {
+                setStatus("E05 video-dial mode: " + videoDialWidth + "x" + videoDialHeight
+                        + ", background support " + videoDialBackgroundSupport);
+                append("Video-dial info: " + videoDialWidth + "x" + videoDialHeight
+                        + ", background_support=" + videoDialBackgroundSupport
+                        + ", background_state=" + videoDialBackgroundState);
+                refreshButtons();
+            });
+        }
+        QixA2dVideoTransfer transfer = qixVideoTransfer;
+        if (transfer != null && (command == 0xC1 || command == 0xC3 || command == 0xC5)) {
+            transfer.onResponse(command, payload);
+        }
+    }
+
+    private int readUInt16LE(byte[] data, int offset) {
+        return (data[offset] & 0xFF) | ((data[offset + 1] & 0xFF) << 8);
+    }
+
+    private void choosePhoto() {
+        if (!rcspConnected) {
+            setStatus("Connect through JieLi RCSP before uploading a photo.");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        startActivityForResult(intent, REQ_PICK_PHOTO);
+    }
+
+    private File normalizePhoto(Uri uri) throws Exception {
+        String mime = getContentResolver().getType(uri);
+        if (mime != null && mime.equalsIgnoreCase("image/gif")) {
+            throw new IllegalArgumentException("Animated GIFs use a separate video-dial transfer path; GIF upload is not enabled in this build.");
+        }
+        Bitmap source;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IllegalStateException("Cannot open selected image.");
+            source = BitmapFactory.decodeStream(in);
+        }
+        if (source == null) throw new IllegalArgumentException("Selected file is not a supported bitmap image.");
+        int side = Math.min(source.getWidth(), source.getHeight());
+        Bitmap square = Bitmap.createBitmap(source, (source.getWidth() - side) / 2,
+                (source.getHeight() - side) / 2, side, side);
+        Bitmap scaled = Bitmap.createScaledBitmap(square, 368, 368, true);
+        long epochSeconds = System.currentTimeMillis() / 1000L;
+        File outputFile = new File(getCacheDir(), "f_" + epochSeconds + ".jpg");
+        try (FileOutputStream out = new FileOutputStream(outputFile)) {
+            if (!scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)) {
+                throw new IllegalStateException("JPEG encoding failed.");
+            }
+            out.flush();
+        }
+        if (source != square) source.recycle();
+        if (scaled != square) square.recycle();
+        if (scaled != source) scaled.recycle();
+        trafficRecorder.record("FILE", "PHONE_LOCAL", "PHOTO_PREPARED", null, null, null, null,
+                "name=" + outputFile.getName() + ", bytes=" + outputFile.length() + ", dimensions=368x368");
+        append("Prepared " + outputFile.getName() + " (" + outputFile.length() + " bytes, 368x368 JPEG).");
+        return outputFile;
+    }
+
+    private void startPhotoTransfer(File file) {
+        if (!rcspConnected || file == null || !file.isFile()) {
+            setStatus("RCSP is not connected or the prepared photo is missing.");
+            return;
+        }
+        try {
+            FileOpImpl fileOp = FileOpImpl.instance(rcspController.getRcspOp());
+            List<SDCardBean> storages = fileOp.getOnlineStorage();
+            SDCardBean target = null;
+            if (storages != null) {
+                for (SDCardBean storage : storages) {
+                    if (storage != null && storage.isOnline() && storage.isFlash()) {
+                        target = storage;
+                        break;
+                    }
+                }
+                if (target == null) {
+                    for (SDCardBean storage : storages) {
+                        if (storage != null && storage.isOnline()) {
+                            target = storage;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (target == null) {
+                setStatus("E05 reported no online writable storage through JieLi FileOp.");
+                append("Online storage list: " + (storages == null ? "null" : storages.size()));
+                return;
+            }
+            BluetoothDevice usingDevice = rcspController.getUsingDevice();
+            if (usingDevice == null) {
+                setStatus("JieLi SDK has no active device selected.");
+                return;
+            }
+            CreateFileParam param = new CreateFileParam(usingDevice, file, target);
+            photoTransferActive = true;
+            refreshButtons();
+            trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_START",
+                    null, null, null, null, "file=" + file.getName() + ", size=" + file.length()
+                            + ", internal_flash=" + target.isFlash()
+                            + ", dev_handler=" + target.getDevHandler());
+            append("Starting photo upload to " + (target.isFlash() ? "internal flash" : "online storage")
+                    + " (handler " + target.getDevHandler() + ").");
+            fileOp.createBigFile(param, new OnTaskStateListener() {
+                @Override public void onStart() {
+                    trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_STARTED",
+                            null, null, null, null, file.getName());
+                    runOnUiThread(() -> setStatus("Uploading photo to E05..."));
+                }
+                @Override public void onProgress(int progress) {
+                    trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_PROGRESS",
+                            null, null, null, progress, file.getName());
+                    runOnUiThread(() -> setStatus("Photo upload: " + progress + "%"));
+                }
+                @Override public void onStop() {
+                    trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_COMPLETE",
+                            null, null, null, null, file.getName());
+                    runOnUiThread(() -> {
+                        photoTransferActive = false;
+                        setStatus("Photo upload completed. Verify the image on the E05.");
+                        append("Photo upload task completed: " + file.getName());
+                        refreshButtons();
+                    });
+                }
+                @Override public void onCancel(int reason) {
+                    trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_CANCELLED",
+                            null, null, null, reason, file.getName());
+                    runOnUiThread(() -> {
+                        photoTransferActive = false;
+                        setStatus("Photo upload cancelled: " + reason);
+                        refreshButtons();
+                    });
+                }
+                @Override public void onError(int code, String message) {
+                    trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_ERROR",
+                            null, null, null, code, message);
+                    runOnUiThread(() -> {
+                        photoTransferActive = false;
+                        setStatus("Photo upload failed: " + code + " " + message);
+                        append("Photo upload failed: code=" + code + ", message=" + message);
+                        refreshButtons();
+                    });
+                }
+            });
+        } catch (Exception e) {
+            photoTransferActive = false;
+            setStatus("Photo upload could not start: " + e.getMessage());
+            append("Photo upload setup error: " + e);
+            refreshButtons();
+        }
+    }
+
+    private void queryPictureSize() {
+        if (!rcspConnected || rcspController == null || selected == null) {
+            setStatus("Connect through JieLi RCSP before querying the display.");
+            return;
+        }
+        byte[] frame = buildA2dFrame(0xDA, new byte[0], false);
+        trafficRecorder.record("QIX_A2D", "PHONE_TO_BADGE", "QUERY_PICTURE_SIZE",
+                E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), frame, null, selected.getAddress());
+        boolean queued = sendA2dFrame(frame);
+        append("A2D picture-size query " + (queued ? "queued" : "rejected")
+                + ": " + bytesToHex(frame));
+        setStatus(queued ? "Display-size query sent; waiting for E05 response."
+                : "Display-size query was rejected by the BLE transport.");
+    }
+
+    private void queryVideoDialInfo() {
+        if (!rcspConnected || rcspController == null || selected == null) {
+            setStatus("Connect through JieLi RCSP before querying video-dial capabilities.");
+            return;
+        }
+        byte[] frame = buildA2dFrame(0x49, new byte[0], true);
+        trafficRecorder.record("QIX_A2D", "PHONE_TO_BADGE", "QUERY_VIDEO_DIAL_INFO",
+                E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), frame, null, selected.getAddress());
+        boolean queued = sendA2dFrame(frame);
+        append("Video-dial capability query " + (queued ? "queued" : "rejected")
+                + ": " + bytesToHex(frame));
+        setStatus(queued ? "Video-dial capability query sent; waiting for E05 response."
+                : "Video-dial capability query was rejected by the BLE transport.");
+    }
+
+    private byte[] buildA2dFrame(int command, byte[] payload, boolean configRequest) {
+        int sequence = a2dSequence & 0x0F;
+        a2dSequence = (a2dSequence + 1) & 0x0F;
+        int totalFrameLength = payload.length + 6;
+        boolean fitsSingleBlePacket = totalFrameLength <= 20;
+        int flags = ((sequence & 0x0F) << 3)
+                | (configRequest ? 0x80 : 0x00)
+                | (fitsSingleBlePacket ? 0x04 : 0x00)
+                | 0x02;
+        byte[] body = new byte[payload.length + 4];
+        body[0] = (byte) flags;
+        body[1] = (byte) (command & 0xFF);
+        body[2] = (byte) (payload.length & 0xFF);
+        body[3] = (byte) ((payload.length >>> 8) & 0xFF);
+        System.arraycopy(payload, 0, body, 4, payload.length);
+        int checksum = 0;
+        for (byte value : body) checksum = (checksum + (value & 0xFF)) & 0xFF;
+        byte[] frame = new byte[body.length + 2];
+        frame[0] = (byte) 0x9E;
+        frame[1] = (byte) checksum;
+        System.arraycopy(body, 0, frame, 2, body.length);
+        return frame;
+    }
+
+    private String bytesToHex(byte[] bytes) {
+        if (bytes == null) return "";
+        StringBuilder out = new StringBuilder(bytes.length * 3);
+        for (byte value : bytes) out.append(String.format(Locale.US, "%02X ", value & 0xFF));
+        return out.toString().trim();
+    }
+
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(20, 18, 20, 18);
+        TextView heading = new TextView(this);
+        heading.setText("E05 DIAGNOSTIC");
+        heading.setTextSize(23);
+        heading.setPadding(0, 0, 0, 10);
+        root.addView(heading);
+        status = new TextView(this);
+        status.setTextSize(14);
+        status.setPadding(0, 0, 0, 12);
+        root.addView(status);
+        scanButton = addButton(root, "1. Scan for E05");
+        connectButton = addButton(root, "2. Connect");
+        readButton = addButton(root, "3. Read device information");
+        dumpButton = addButton(root, "4. Save device information");
+        firmwareButton = addButton(root, "5. Save firmware capture (.bin)");
+        usbInspectButton = addButton(root, "6. Inspect E05 USB storage (read-only)");
+        usbExportButton = addButton(root, "7. Export USB files (.zip)");
+        trafficToggleButton = addButton(root, "8. Stop traffic capture");
+        trafficSaveButton = addButton(root, "9. Save traffic capture (.json)");
+        rcspConnectButton = addButton(root, "10. Connect using JieLi RCSP");
+        photoUploadButton = addButton(root, "11. Upload photo to E05");
+        a2dProbeButton = addButton(root, "12. Query E05 display size (A2D)");
+        videoInfoButton = addButton(root, "13. Query video-dial capabilities");
+        gifUploadButton = addButton(root, "14. Upload animated GIF to E05");
+        scanButton.setOnClickListener(v -> startScan());
+        connectButton.setOnClickListener(v -> connectSelected());
+        readButton.setOnClickListener(v -> readDeviceInformation());
+        dumpButton.setOnClickListener(v -> saveDump());
+        firmwareButton.setOnClickListener(v -> saveFirmwareCapture());
+        usbInspectButton.setOnClickListener(v -> inspectUsbStorage());
+        usbExportButton.setOnClickListener(v -> saveUsbExport());
+        trafficToggleButton.setOnClickListener(v -> toggleTrafficCapture());
+        trafficSaveButton.setOnClickListener(v -> saveTrafficCapture());
+        rcspConnectButton.setOnClickListener(v -> connectRcsp());
+        photoUploadButton.setOnClickListener(v -> choosePhoto());
+        a2dProbeButton.setOnClickListener(v -> queryPictureSize());
+        videoInfoButton.setOnClickListener(v -> queryVideoDialInfo());
+        gifUploadButton.setOnClickListener(v -> chooseGif());
+        ScrollView scroll = new ScrollView(this);
+        output = new TextView(this);
+        output.setTextSize(13);
+        output.setTextIsSelectable(true);
+        output.setPadding(0, 14, 0, 0);
+        scroll.addView(output);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        setContentView(root);
+    }
+
+    private Button addButton(LinearLayout parent, String label) {
+        Button b = new Button(this);
+        b.setText(label);
+        parent.addView(b, new LinearLayout.LayoutParams(-1, -2));
+        return b;
+    }
+
+    private void setStatus(String text) {
+        status.setText(text);
+    }
+
+    private void append(String text) {
+        output.append(text + "\n");
+    }
+
+    private void refreshButtons() {
+        if (scanButton == null) return;
+        scanButton.setEnabled(adapter != null && !scanning && !connected && !rcspConnected);
+        connectButton.setEnabled(selected != null && !connected && !rcspConnected);
+        connectButton.setText(connected ? "Connected" : "2. Connect");
+        readButton.setEnabled(connected && gatt != null);
+        dumpButton.setEnabled(!values.isEmpty());
+        firmwareButton.setEnabled(proprietaryCapture.size() > 0);
+        usbInspectButton.setEnabled(usbManager != null);
+        usbExportButton.setEnabled(usbResult != null && !usbResult.files.isEmpty());
+        trafficToggleButton.setText(trafficRecorder.isEnabled() ? "8. Stop traffic capture" : "8. Start traffic capture");
+        trafficSaveButton.setEnabled(trafficRecorder.size() > 0);
+        if (rcspConnectButton != null) {
+            rcspConnectButton.setEnabled(selected != null && !rcspConnected && !connected);
+            rcspConnectButton.setText(rcspConnected ? "10. JieLi RCSP connected" : "10. Connect using JieLi RCSP");
+        }
+        if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive);
+        if (a2dProbeButton != null) a2dProbeButton.setEnabled(rcspConnected);
+        if (videoInfoButton != null) videoInfoButton.setEnabled(rcspConnected);
+        if (gifUploadButton != null) gifUploadButton.setEnabled(rcspConnected && !gifTransferActive
+                && videoDialWidth > 0 && videoDialHeight > 0);
+    }
+
+    private boolean hasBluetoothPermissions() {
+        if (Build.VERSION.SDK_INT < 31) {
+            return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        }
+        return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestBluetoothPermissions() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT}, REQ_PERMS);
+        } else {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_PERMS);
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQ_PERMS) {
+            boolean ok = true;
+            for (int result : results) ok &= result == PackageManager.PERMISSION_GRANTED;
+            if (ok) startScan();
+            else setStatus("Bluetooth permission denied. Grant Scan and Connect to use the badge.");
+        }
+    }
+
+    private void startScan() {
+        if (!hasBluetoothPermissions()) {
+            requestBluetoothPermissions();
+            return;
+        }
+        if (adapter == null || !adapter.isEnabled()) {
+            setStatus("Bluetooth is unavailable or switched off.");
+            return;
+        }
+        try {
+            scanner = adapter.getBluetoothLeScanner();
+            if (scanner == null) {
+                setStatus("BLE scanner unavailable.");
+                return;
+            }
+            discovered.clear();
+            scanning = true;
+            append("Scanning for nearby BLE devices...");
+            setStatus("Scanning for E05 (15 seconds).");
+            refreshButtons();
+            ScanSettings settings = new ScanSettings.Builder()
+                    .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                    .build();
+            scanner.startScan(null, settings, scanCallback);
+            handler.postDelayed(() -> stopScan("Scan complete."), 15000);
+        } catch (SecurityException e) {
+            setStatus("Bluetooth permission error: " + e.getMessage());
+        } catch (Exception e) {
+            setStatus("Scan failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
+    private final ScanCallback scanCallback = new ScanCallback() {
+        @Override public void onScanResult(int callbackType, ScanResult result) {
+            BluetoothDevice device = result.getDevice();
+            String address;
+            String name;
+            try {
+                address = device.getAddress();
+                name = device.getName();
+            } catch (SecurityException e) { return; }
+            if (address == null) return;
+            String shown = (name == null || name.trim().isEmpty()) ? "(unnamed)" : name;
+            discovered.put(address, device);
+            runOnUiThread(() -> {
+                setStatus("Found " + discovered.size() + " BLE device(s). Select E05 from the list.");
+                refreshButtons();
+            });
+        }
+    };
+
+    private void stopScan(String message) {
+        if (!scanning) return;
+        try { if (scanner != null) scanner.stopScan(scanCallback); } catch (SecurityException ignored) {}
+        scanning = false;
+        handler.removeCallbacksAndMessages(null);
+        List<BluetoothDevice> devices = new ArrayList<>(discovered.values());
+        if (devices.isEmpty()) {
+            setStatus("No BLE devices found. Keep the badge awake and scan again.");
+            refreshButtons();
+            return;
+        }
+        String[] labels = new String[devices.size()];
+        for (int i = 0; i < devices.size(); i++) {
+            BluetoothDevice d = devices.get(i);
+            String name;
+            String address;
+            try { name = d.getName(); address = d.getAddress(); }
+            catch (SecurityException e) { name = "E05"; address = "permission required"; }
+            labels[i] = (name == null ? "(unnamed)" : name) + "  |  " + address;
+        }
+        new AlertDialog.Builder(this).setTitle("Select the E05 badge")
+                .setItems(labels, (dialog, which) -> {
+                    selected = devices.get(which);
+                    String n;
+                    String a;
+                    try { n = selected.getName(); a = selected.getAddress(); }
+                    catch (SecurityException e) { n = "E05"; a = "unavailable"; }
+                    setStatus("Selected: " + n + " (" + a + ")");
+                    append("Selected device: " + n + " / " + a);
+                    refreshButtons();
+                }).setOnCancelListener(d -> setStatus(message)).show();
+        refreshButtons();
+    }
+
+    private void connectSelected() {
+        if (selected == null) return;
+        if (!hasBluetoothPermissions()) {
+            requestBluetoothPermissions();
+            return;
+        }
+        try {
+            setStatus("Connecting to " + selected.getAddress() + "...");
+            trafficRecorder.record("BLE", "PHONE_TO_BADGE", "CONNECT_REQUEST", null, null, null, null, selected.getAddress());
+            gatt = selected.connectGatt(this, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
+        } catch (SecurityException e) {
+            setStatus("Bluetooth permission error: " + e.getMessage());
+        } catch (Exception e) {
+            setStatus("Connection failed: " + e.getMessage());
+        }
+    }
+
+    private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
+        @Override public void onConnectionStateChange(BluetoothGatt bluetoothGatt, int statusCode, int newState) {
+            runOnUiThread(() -> {
+                trafficRecorder.record("BLE", "LOCAL", "CONNECTION_STATE", null, null, null, statusCode, "new_state=" + newState);
+                if (statusCode != BluetoothGatt.GATT_SUCCESS) {
+                    setStatus("GATT connection error: " + statusCode);
+                    connected = false;
+                    refreshButtons();
+                    return;
+                }
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    connected = true;
+                    setStatus("Connected. Discovering services...");
+                    refreshButtons();
+                    try { bluetoothGatt.discoverServices(); }
+                    catch (SecurityException e) { setStatus("Permission error discovering services."); }
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    connected = false;
+                    setStatus("Disconnected.");
+                    refreshButtons();
+                }
+            });
+        }
+
+        @Override public void onServicesDiscovered(BluetoothGatt bluetoothGatt, int statusCode) {
+            runOnUiThread(() -> {
+                if (statusCode != BluetoothGatt.GATT_SUCCESS) {
+                    setStatus("Service discovery failed: " + statusCode);
+                    return;
+                }
+                List<BluetoothGattService> services = bluetoothGatt.getServices();
+                trafficRecorder.record("BLE", "BADGE_TO_PHONE", "SERVICE_DISCOVERY_COMPLETE", null, null, null, statusCode, "service_count=" + services.size());
+                append("Discovered " + services.size() + " service(s):");
+                for (BluetoothGattService service : services) {
+                    append("SERVICE " + service.getUuid());
+                    for (BluetoothGattCharacteristic ch : service.getCharacteristics()) {
+                        append("  CHAR " + characteristicLabel(ch.getUuid()) + " [" + ch.getUuid() + "] " + propertyNames(ch.getProperties()));
+                        if ((ch.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ) != 0) {
+                            readQueue.add(ch);
+                        }
+                        if ((ch.getProperties() & (BluetoothGattCharacteristic.PROPERTY_NOTIFY | BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0) {
+                            BluetoothGattDescriptor d = ch.getDescriptor(CCCD);
+                            if (d != null) descriptorQueue.add(d);
+                        }
+                    }
+                }
+                setStatus("Services discovered. Enabling notifications and reading available characteristics.");
+                readIndex = 0;
+                initialReadsStarted = false;
+                writeNextDescriptor();
+            });
+        }
+
+        @Override public void onDescriptorWrite(BluetoothGatt bluetoothGatt, BluetoothGattDescriptor descriptor, int statusCode) {
+            BluetoothGattCharacteristic ch = descriptor.getCharacteristic();
+            trafficRecorder.record("BLE", "LOCAL", "DESCRIPTOR_WRITE_RESULT", ch.getService().getUuid().toString(), ch.getUuid().toString(), descriptor.getValue(), statusCode, "descriptor=" + descriptor.getUuid());
+            runOnUiThread(() -> writeNextDescriptor());
+        }
+
+        @Override public void onCharacteristicWrite(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, int statusCode) {
+            trafficRecorder.record("BLE", "PHONE_TO_BADGE", "CHARACTERISTIC_WRITE_RESULT", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), characteristic.getValue(), statusCode, null);
+        }
+
+        @Override public void onCharacteristicRead(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, int statusCode) {
+            byte[] value = characteristic.getValue();
+            trafficRecorder.record("BLE", "BADGE_TO_PHONE", "CHARACTERISTIC_READ_RESPONSE", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), value, statusCode, null);
+            handleCharacteristicValue(characteristic, value, statusCode, true);
+        }
+
+        @Override public void onCharacteristicRead(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, byte[] value, int statusCode) {
+            trafficRecorder.record("BLE", "BADGE_TO_PHONE", "CHARACTERISTIC_READ_RESPONSE", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), value, statusCode, null);
+            handleCharacteristicValue(characteristic, value, statusCode, true);
+        }
+
+        @Override public void onCharacteristicChanged(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic) {
+            byte[] value = characteristic.getValue();
+            trafficRecorder.record("BLE", "BADGE_TO_PHONE", "NOTIFICATION_OR_INDICATION", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), value, BluetoothGatt.GATT_SUCCESS, null);
+            handleCharacteristicValue(characteristic, value, BluetoothGatt.GATT_SUCCESS, false);
+        }
+
+        @Override public void onCharacteristicChanged(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, byte[] value) {
+            trafficRecorder.record("BLE", "BADGE_TO_PHONE", "NOTIFICATION_OR_INDICATION", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), value, BluetoothGatt.GATT_SUCCESS, null);
+            handleCharacteristicValue(characteristic, value, BluetoothGatt.GATT_SUCCESS, false);
+        }
+    };
+
+    private void writeNextDescriptor() {
+        if (gatt == null) return;
+        if (descriptorQueue.isEmpty()) {
+            if (!initialReadsStarted) {
+                initialReadsStarted = true;
+                readNextCharacteristic();
+            }
+            return;
+        }
+        BluetoothGattDescriptor descriptor = descriptorQueue.poll();
+        BluetoothGattCharacteristic characteristic = descriptor.getCharacteristic();
+        int properties = characteristic.getProperties();
+        byte[] enable = (properties & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
+                ? BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                : BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE;
+        trafficRecorder.record("BLE", "PHONE_TO_BADGE", "ENABLE_NOTIFICATION_DESCRIPTOR_WRITE", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), enable, null, "descriptor=" + descriptor.getUuid());
+        try {
+            gatt.setCharacteristicNotification(characteristic, true);
+            if (Build.VERSION.SDK_INT >= 33) {
+                int result = gatt.writeDescriptor(descriptor, enable);
+                if (result != BluetoothStatusCodes.SUCCESS) writeNextDescriptor();
+            } else {
+                descriptor.setValue(enable);
+                if (!gatt.writeDescriptor(descriptor)) writeNextDescriptor();
+            }
+        } catch (SecurityException e) {
+            runOnUiThread(() -> append("Notification setup denied for " + characteristic.getUuid()));
+            writeNextDescriptor();
+        }
+    }
+
+    // Route future file-transfer and OTA GATT writes through this method to log
+    // exact outbound payload bytes before Android hands them to the Bluetooth stack.
+    private boolean writeCharacteristicLogged(BluetoothGattCharacteristic characteristic, byte[] payload) {
+        if (gatt == null || characteristic == null || payload == null) return false;
+        trafficRecorder.record("BLE", "PHONE_TO_BADGE", "CHARACTERISTIC_WRITE_REQUEST",
+                characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), payload, null, null);
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                return gatt.writeCharacteristic(characteristic, payload, characteristic.getWriteType())
+                        == BluetoothStatusCodes.SUCCESS;
+            }
+            characteristic.setValue(payload);
+            return gatt.writeCharacteristic(characteristic);
+        } catch (SecurityException e) {
+            trafficRecorder.record("BLE", "LOCAL", "CHARACTERISTIC_WRITE_SECURITY_EXCEPTION",
+                    characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), payload, null, e.getMessage());
+            return false;
+        }
+    }
+
+    private void readDeviceInformation() {
+        if (gatt == null || !connected) {
+            setStatus("Connect to the badge first.");
+            return;
+        }
+        values.clear();
+        readQueue.clear();
+        for (BluetoothGattService service : gatt.getServices()) {
+            for (BluetoothGattCharacteristic characteristic : service.getCharacteristics()) {
+                if ((characteristic.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ) != 0) {
+                    readQueue.add(characteristic);
+                }
+            }
+        }
+        readIndex = 0;
+        readNextCharacteristic();
+    }
+
+    private void readNextCharacteristic() {
+        if (gatt == null || readIndex >= readQueue.size()) {
+            setStatus("Read complete. " + values.size() + " characteristic value(s) collected.");
+            runOnUiThread(this::refreshButtons);
+            return;
+        }
+        BluetoothGattCharacteristic characteristic = readQueue.get(readIndex++);
+        trafficRecorder.record("BLE", "PHONE_TO_BADGE", "CHARACTERISTIC_READ_REQUEST", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), null, null, null);
+        try {
+            boolean started = gatt.readCharacteristic(characteristic);
+            if (!started) handler.postDelayed(this::readNextCharacteristic, 350);
+        } catch (SecurityException e) {
+            append("Read permission denied: " + characteristic.getUuid());
+            handler.postDelayed(this::readNextCharacteristic, 100);
+        }
+    }
+
+    private void handleCharacteristicValue(BluetoothGattCharacteristic characteristic, byte[] value, int statusCode, boolean continueReads) {
+        if (value == null || statusCode != BluetoothGatt.GATT_SUCCESS) {
+            if (continueReads) handler.post(this::readNextCharacteristic);
+            return;
+        }
+        String serviceUuid = characteristic.getService().getUuid().toString();
+        String charUuid = characteristic.getUuid().toString();
+        String key = serviceUuid + "/" + charUuid;
+        String hex = toHex(value);
+        String decoded = printableAscii(value);
+        if (characteristic.getUuid().toString().toLowerCase(Locale.US).endsWith("00002a19-0000-1000-8000-00805f9b34fb") && value.length > 0) {
+            decoded = (value[0] & 0xff) + "%";
+        }
+        if (serviceUuid.equalsIgnoreCase(E05_SERVICE)) {
+            synchronized (proprietaryCapture) {
+                try { proprietaryCapture.write(value); } catch (Exception ignored) {}
+            }
+        }
+        final String decodedValue = decoded;
+        runOnUiThread(() -> {
+            values.put(key, hex);
+            append("VALUE " + characteristicLabel(characteristic.getUuid()) + " " + key);
+            append("  HEX: " + hex);
+            if (!decodedValue.isEmpty()) append("  VALUE: " + decodedValue);
+            refreshButtons();
+        });
+        if (continueReads) handler.postDelayed(this::readNextCharacteristic, 150);
+    }
+
+    private String characteristicLabel(UUID uuid) {
+        String id = uuid.toString().toLowerCase(Locale.US);
+        if (id.endsWith("00002a29-0000-1000-8000-00805f9b34fb")) return "Manufacturer";
+        if (id.endsWith("00002a24-0000-1000-8000-00805f9b34fb")) return "Model";
+        if (id.endsWith("00002a25-0000-1000-8000-00805f9b34fb")) return "Serial number";
+        if (id.endsWith("00002a26-0000-1000-8000-00805f9b34fb")) return "Firmware revision";
+        if (id.endsWith("00002a27-0000-1000-8000-00805f9b34fb")) return "Hardware revision";
+        if (id.endsWith("00002a28-0000-1000-8000-00805f9b34fb")) return "Software revision";
+        if (id.endsWith("00002a50-0000-1000-8000-00805f9b34fb")) return "PnP ID";
+        if (id.endsWith("00002a19-0000-1000-8000-00805f9b34fb")) return "Battery level";
+        return "Characteristic";
+    }
+
+    private String propertyNames(int p) {
+        List<String> names = new ArrayList<>();
+        if ((p & BluetoothGattCharacteristic.PROPERTY_READ) != 0) names.add("READ");
+        if ((p & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0) names.add("WRITE");
+        if ((p & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) names.add("WRITE_NO_RESPONSE");
+        if ((p & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) names.add("NOTIFY");
+        if ((p & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) names.add("INDICATE");
+        return String.join("|", names);
+    }
+
+    private String toHex(byte[] bytes) {
+        StringBuilder b = new StringBuilder();
+        for (byte value : bytes) b.append(String.format(Locale.US, "%02X ", value & 0xff));
+        return b.toString().trim();
+    }
+
+    private String printableAscii(byte[] bytes) {
+        String s = new String(bytes, StandardCharsets.UTF_8).trim();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c != '\n' && c != '\r' && c != '\t' && (c < 32 || c > 126)) return "";
+        }
+        return s;
+    }
+
+
+    // Read the badge's USB Mass Storage interface directly from Android USB Host.
+    // UsbMassStorageReader issues read-only SCSI commands; it has no write path.
+    private void inspectUsbStorage() {
+        if (usbManager == null) {
+            setStatus("USB Host is unavailable on this phone.");
+            return;
+        }
+        UsbDevice candidate = null;
+        for (UsbDevice device : usbManager.getDeviceList().values()) {
+            if (UsbMassStorageReader.isMassStorage(device)) {
+                candidate = device;
+                if (device.getVendorId() == 0x0e46 && device.getProductId() == 0x4b55) break;
+            }
+        }
+        if (candidate == null) {
+            setStatus("No USB Mass Storage device found. Connect the E05 to the phone with a USB-OTG adapter and keep its display awake.");
+            append("Expected E05 USB identity observed on the computer: 0e46:4b55 (Jieli BR35 UDISK).");
+            return;
+        }
+        usbDevice = candidate;
+        usbResult = null;
+        refreshButtons();
+        if (!usbManager.hasPermission(candidate)) {
+            Intent permissionIntent = new Intent(ACTION_USB_PERMISSION);
+            permissionIntent.setPackage(getPackageName());
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
+            PendingIntent pending = PendingIntent.getBroadcast(this, 0, permissionIntent, flags);
+            usbManager.requestPermission(candidate, pending);
+            setStatus("Waiting for Android USB permission...");
+        } else {
+            readUsbStorage(candidate);
+        }
+    }
+
+    private void readUsbStorage(UsbDevice device) {
+        setStatus("Reading E05 USB storage in read-only mode...");
+        append("Opening USB mass-storage interface. Keep the E05 display awake until the read completes.");
+        new Thread(() -> {
+            UsbDeviceConnection connection = null;
+            try {
+                connection = usbManager.openDevice(device);
+                if (connection == null) throw new IllegalStateException("Android could not open the USB device.");
+                UsbMassStorageReader.Result result = UsbMassStorageReader.read(device, connection);
+                runOnUiThread(() -> {
+                    usbResult = result;
+                    setStatus("USB read complete: " + result.files.size() + " file(s), " + result.sectorCount + " sectors.");
+                    append(result.deviceDescription + " | " + result.sectorSize + " bytes/sector | " + result.sectorCount + " sectors");
+                    if (result.files.isEmpty()) append("No files found in the recognized FAT volume.");
+                    for (UsbMassStorageReader.FileEntry file : result.files) {
+                        append("FILE " + file.path + " | " + file.data.length + " bytes | SHA-256 " + file.sha256);
+                    }
+                    append("Read-only inspection complete. No delete, format, or write commands are implemented.");
+                    refreshButtons();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    usbResult = null;
+                    setStatus("USB inspection failed: " + e.getMessage());
+                    append("Keep the E05 display awake, reconnect the OTG cable, and retry.");
+                    refreshButtons();
+                });
+            } finally {
+                if (connection != null) try { connection.close(); } catch (Exception ignored) {}
+            }
+        }, "E05-USB-read").start();
+    }
+
+    private void saveUsbExport() {
+        if (usbResult == null || usbResult.files.isEmpty()) {
+            toast("Inspect the E05 USB storage first.");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/zip");
+        intent.putExtra(Intent.EXTRA_TITLE, "E05-USB-storage-export.zip");
+        startActivityForResult(intent, REQ_SAVE_USB);
+    }
+
+    private void writeUsbZip(OutputStream outputStream) throws Exception {
+        try (ZipOutputStream zip = new ZipOutputStream(outputStream)) {
+            StringBuilder manifest = new StringBuilder();
+            manifest.append("E05 USB STORAGE EXPORT\n");
+            manifest.append("Read-only file-level export; not a raw disk image or firmware backup.\n");
+            manifest.append("Device: ").append(usbResult.deviceDescription).append('\n');
+            manifest.append("Sector size: ").append(usbResult.sectorSize).append('\n');
+            manifest.append("Sector count: ").append(usbResult.sectorCount).append("\n\n");
+            for (UsbMassStorageReader.FileEntry file : usbResult.files) {
+                manifest.append(file.path).append("\t").append(file.data.length).append("\t").append(file.sha256).append('\n');
+                zip.putNextEntry(new ZipEntry("files/" + file.path));
+                zip.write(file.data);
+                zip.closeEntry();
+            }
+            zip.putNextEntry(new ZipEntry("MANIFEST.txt"));
+            zip.write(manifest.toString().getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+    }
+
+    private void toggleTrafficCapture() {
+        boolean next = !trafficRecorder.isEnabled();
+        trafficRecorder.setEnabled(next);
+        if (next) trafficRecorder.record("APP", "LOCAL", "CAPTURE_STARTED", null, null, null, null, "App-owned BLE and HTTP events");
+        setStatus(next ? "Traffic capture started." : "Traffic capture paused.");
+        refreshButtons();
+    }
+
+    private void saveTrafficCapture() {
+        if (trafficRecorder.size() == 0) { toast("No traffic events captured yet."); return; }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, "E05-traffic-capture.json");
+        startActivityForResult(intent, REQ_SAVE_TRAFFIC);
+    }
+
+    private void saveDump() {
+        if (values.isEmpty()) {
+            toast("No device information has been read yet.");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, "E05-device-info.json");
+        startActivityForResult(intent, REQ_SAVE_DUMP);
+    }
+
+    private void saveFirmwareCapture() {
+        if (proprietaryCapture.size() == 0) {
+            toast("No proprietary-service data captured. No firmware payload is available to save.");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/octet-stream");
+        intent.putExtra(Intent.EXTRA_TITLE, "E05-firmware-capture.bin");
+        startActivityForResult(intent, REQ_SAVE_FIRMWARE);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_GIF) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) processGifUri(data.getData());
+            return;
+        }
+        if (requestCode == REQ_PICK_PHOTO) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                try {
+                    File photoFile = normalizePhoto(data.getData());
+                    startPhotoTransfer(photoFile);
+                } catch (Exception e) {
+                    setStatus("Photo preparation failed: " + e.getMessage());
+                    append("Photo preparation failed: " + e);
+                }
+            }
+            return;
+        }
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        try (OutputStream stream = getContentResolver().openOutputStream(uri)) {
+            if (stream == null) throw new IllegalStateException("Could not open destination.");
+            if (requestCode == REQ_SAVE_TRAFFIC) {
+                stream.write(trafficRecorder.toJson().toString(2).getBytes(StandardCharsets.UTF_8));
+                toast("Traffic capture saved. It contains app-owned traffic only, not other apps or encrypted radio frames.");
+            } else if (requestCode == REQ_SAVE_DUMP) {
+                stream.write(buildDumpJson().toString(2).getBytes(StandardCharsets.UTF_8));
+                toast("Device information saved.");
+            } else if (requestCode == REQ_SAVE_USB) {
+                writeUsbZip(stream);
+                toast("Read-only USB file export saved. This is not a raw disk image or firmware backup.");
+            } else if (requestCode == REQ_SAVE_FIRMWARE) {
+                synchronized (proprietaryCapture) {
+                    stream.write(proprietaryCapture.toByteArray());
+                }
+                toast("Raw proprietary-service capture saved. This is not verified firmware.");
+            }
+        } catch (Exception e) {
+            toast("Save failed: " + e.getMessage());
+        }
+    }
+
+    private JSONObject buildDumpJson() throws Exception {
+        JSONObject root = new JSONObject();
+        root.put("tool", "E05 Diagnostic");
+        root.put("captured_at", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(new Date()));
+        root.put("device_name", selected == null ? JSONObject.NULL : selected.getName());
+        root.put("device_address", selected == null ? JSONObject.NULL : selected.getAddress());
+        JSONArray entries = new JSONArray();
+        for (Map.Entry<String, String> entry : values.entrySet()) {
+            JSONObject item = new JSONObject();
+            item.put("service_and_characteristic", entry.getKey());
+            item.put("hex", entry.getValue());
+            entries.put(item);
+        }
+        root.put("characteristics", entries);
+        root.put("firmware_capture_note", "Raw bytes collected from the E05 proprietary GATT service. Not verified as a complete firmware image.");
+        return root;
+    }
+
+    private void toast(String text) {
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+    }
+
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        try { if (scanner != null && scanning) scanner.stopScan(scanCallback); } catch (Exception ignored) {}
+        try { if (gatt != null) gatt.close(); } catch (Exception ignored) {}
+        if (usbReceiverRegistered) { try { unregisterReceiver(usbReceiver); } catch (Exception ignored) {} usbReceiverRegistered = false; }
+        if (rcspController != null) {
+            try { rcspController.removeBTRcspEventCallback(rcspEventCallback); } catch (Exception ignored) {}
+            try { rcspController.getBtOperation().unregisterBluetoothCallback(rcspBluetoothCallback); } catch (Exception ignored) {}
+            try { if (qixVideoTransfer != null) qixVideoTransfer.cancel(); } catch (Exception ignored) {}
+            try { if (rcspConnected && selected != null) rcspController.disconnectDevice(selected); } catch (Exception ignored) {}
+        }
+    }
+}
