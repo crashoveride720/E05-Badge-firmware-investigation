@@ -19,7 +19,7 @@ import java.util.Locale;
 
 /**
  * Read-only USB Mass Storage Bulk-Only Transport reader and small FAT volume parser.
- * Sends only SCSI INQUIRY, TEST UNIT READY, READ CAPACITY(10), and READ(10).
+ * Sends only SCSI TEST UNIT READY, READ CAPACITY(10), and READ(10).
  * No SCSI write or filesystem mutation commands are implemented.
  */
 public final class UsbMassStorageReader {
