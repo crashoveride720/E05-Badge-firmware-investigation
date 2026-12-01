@@ -76,7 +76,7 @@ jobs:
           - Do not change repository source, documentation, workflows, branches,
             issues, pull requests, releases, or settings.
           - Do not commit, push, or merge anything.
-          - The only permitted output file is reports/e05-investigation-report.md.
+          - The only permitted output file is e05-investigation-report.md.
           - Do not include secrets, credentials, personal data, or binary contents.
 
           Produce a concise but technically detailed report with:
@@ -109,6 +109,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: e05-investigation-report
-          path: reports/e05-investigation-report.md
+          path: e05-investigation-report.md
           if-no-files-found: error
           retention-days: 30
