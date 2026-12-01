@@ -63,8 +63,8 @@ public final class QixA2dVideoTransfer {
                 fail("E05 rejected the video-transfer request (C5 result=" + result + ").");
                 return;
             }
-            allowSendLength = readIntBigEndian(payload, 1);
-            offsetPosition = readIntBigEndian(payload, 5);
+            allowSendLength = readIntLittleEndian(payload, 1);
+            offsetPosition = readIntLittleEndian(payload, 5);
             if (allowSendLength <= 0 || allowSendLength > 65536
                     || offsetPosition < 0 || offsetPosition >= updateData.length) {
                 fail("E05 returned invalid transfer window values: window="
@@ -83,7 +83,7 @@ public final class QixA2dVideoTransfer {
                 fail("E05 rejected a video-transfer data block (C3 result=" + result + ").");
                 return;
             }
-            offsetPosition = readIntBigEndian(payload, 1);
+            offsetPosition = readIntLittleEndian(payload, 1);
             if (offsetPosition < 0 || offsetPosition > updateData.length) {
                 fail("E05 returned an invalid acknowledged offset: " + offsetPosition);
                 return;
@@ -171,11 +171,11 @@ public final class QixA2dVideoTransfer {
         listener.onProgress(percent, acknowledged, updateData == null ? 0 : updateData.length);
     }
 
-    private static int readIntBigEndian(byte[] data, int offset) {
-        return ((data[offset] & 0xFF) << 24)
-                | ((data[offset + 1] & 0xFF) << 16)
-                | ((data[offset + 2] & 0xFF) << 8)
-                | (data[offset + 3] & 0xFF);
+    private static int readIntLittleEndian(byte[] data, int offset) {
+        return (data[offset] & 0xFF)
+                | ((data[offset + 1] & 0xFF) << 8)
+                | ((data[offset + 2] & 0xFF) << 16)
+                | ((data[offset + 3] & 0xFF) << 24);
     }
 
     private static void putIntLittleEndian(byte[] target, int offset, int value) {
