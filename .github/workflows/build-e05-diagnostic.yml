@@ -58,12 +58,14 @@ jobs:
           keytool -genkeypair -keystore work/e05diag.keystore -storepass changeit \
             -keypass changeit -alias e05diag -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=E05 Diagnostic Build, OU=Firmware Investigation, O=Local, C=US"
-          zipalign -f 4 output/E05-Diagnostic.apk output/E05-Diagnostic-aligned.apk
+          # Align uncompressed native libraries to 16 KB boundaries for modern Android devices.
+          zipalign -P 16 -f 4 output/E05-Diagnostic.apk output/E05-Diagnostic-aligned.apk
           apksigner sign --ks work/e05diag.keystore --ks-pass pass:changeit \
             --key-pass pass:changeit --out output/E05-Diagnostic-signed.apk \
             output/E05-Diagnostic-aligned.apk
           mv output/E05-Diagnostic-signed.apk output/E05-Diagnostic.apk
-          zipalign -c -v 4 output/E05-Diagnostic.apk
+          # Verify both standard ZIP alignment and 16 KB native-library page alignment.
+          zipalign -c -P 16 -v 4 output/E05-Diagnostic.apk
           apksigner verify --verbose output/E05-Diagnostic.apk
           aapt dump badging output/E05-Diagnostic.apk | tee output/package-info.txt
           grep -q "package: name='com.zijun.zrun.e05diag'" output/package-info.txt
