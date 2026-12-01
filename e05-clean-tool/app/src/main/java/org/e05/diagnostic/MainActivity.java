@@ -115,8 +115,9 @@ public class MainActivity extends Activity {
     private boolean gifTransferActive;
     private int deviceSerialNumber;
     private int devicePlatform;
-    private int deviceFunctionBytes;
-    private int deviceUiVersion;
+    private byte[] deviceFunctionBytes = new byte[0];
+    private String deviceUiVersion = "";
+    private boolean deviceFunctionBit37;
     private int deviceBindState;
     private String devicePactVersion = "";
     private String deviceFirmwareVersion = "";
@@ -332,8 +333,10 @@ public class MainActivity extends Activity {
         deviceFirmwareVersion = decodePaddedAscii(payload, 4, 3);
         deviceSerialNumber = readIntBigEndian(payload, 7);
         devicePlatform = readIntBigEndian(payload, 11);
-        deviceFunctionBytes = readIntBigEndian(payload, 15);
-        deviceUiVersion = readIntBigEndian(payload, 19);
+        deviceFunctionBytes = Arrays.copyOfRange(payload, 15, 20);
+        deviceUiVersion = decodePaddedAscii(payload, 20, 3);
+        deviceFunctionBit37 = deviceFunctionBytes.length == 5
+                && ((deviceFunctionBytes[4] >>> 5) & 0x01) != 0;
         trafficRecorder.record("QIX_A2D", "BADGE_TO_PHONE", "BIND_RESPONSE",
                 E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), payload, deviceBindState,
                 "serial=" + Integer.toUnsignedString(deviceSerialNumber)
@@ -347,8 +350,10 @@ public class MainActivity extends Activity {
                     + ", firmware=" + deviceFirmwareVersion
                     + ", serial=" + Integer.toUnsignedString(deviceSerialNumber)
                     + ", platform=" + Integer.toUnsignedString(devicePlatform)
-                    + ", function_bytes=" + Integer.toUnsignedString(deviceFunctionBytes)
-                    + ", UI_version=" + Integer.toUnsignedString(deviceUiVersion));
+                    + ", function_bytes=" + bytesToHex(deviceFunctionBytes)
+                    + ", function_bit37=" + deviceFunctionBit37
+                    + ", UI_version=" + deviceUiVersion
+                    + ", OTA_path=" + (deviceFunctionBit37 ? "Jieli OTA" : "Qix A2D"));
             refreshButtons();
         });
     }
