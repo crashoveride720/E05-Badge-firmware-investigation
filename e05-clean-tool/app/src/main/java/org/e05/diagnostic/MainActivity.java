@@ -81,6 +81,7 @@ public class MainActivity extends Activity {
         BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
         adapter = manager == null ? null : manager.getAdapter();
         setStatus("Ready. This build contains no advertising or analytics SDKs.");
+        append("Firmware export is a raw capture of bytes the badge exposes. A complete firmware image is not yet verified.");
         refreshButtons();
     }
 
@@ -424,7 +425,7 @@ public class MainActivity extends Activity {
             values.put(key, hex);
             append("VALUE " + characteristicLabel(characteristic.getUuid()) + " " + key);
             append("  HEX: " + hex);
-            if (!decoded.isEmpty()) append("  TEXT: " + decoded);
+            if (!decoded.isEmpty()) append("  VALUE: " + decoded);
             refreshButtons();
         });
         if (continueReads) handler.postDelayed(this::readNextCharacteristic, 150);
