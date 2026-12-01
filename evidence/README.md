@@ -79,3 +79,8 @@ Run #10 verified installation of this exact APK (`com.zijun.zrun`, versionName `
 - Exact DEX class/method/annotation locations for the final request are not yet documented.
 - No successful upgrade-check response exists.
 - No firmware URL or downloaded firmware file exists.
+
+
+## Android HCI extraction
+
+The 2026-11-30 Android bug report contains btsnooz v2 data even though it does not contain a standalone `btsnoop_hci.log` file. Use `python3 scripts/extract-btsnooz.py bugreport.zip -o btsnoop_hci.log` to reconstruct a Wireshark-readable capture. The extractor is intentionally limited to btsnooz v2 and fails explicitly on unsupported versions. Keep the resulting capture private until its pairing/security contents have been reviewed.
