@@ -172,7 +172,8 @@ public class MainActivity extends Activity {
         BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
         adapter = manager == null ? null : manager.getAdapter();
         usbManager = (UsbManager) getSystemService(USB_SERVICE);
-        initializeRcsp();
+        // Keep the native diagnostic BLE path isolated from the JieLi SDK.
+        // The vendor SDK is initialized only when the user explicitly selects RCSP.
         IntentFilter usbFilter = new IntentFilter(ACTION_USB_PERMISSION);
         usbFilter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbReceiver, usbFilter, Context.RECEIVER_NOT_EXPORTED);
@@ -262,8 +263,13 @@ public class MainActivity extends Activity {
             requestBluetoothPermissions();
             return;
         }
-        if (selected == null || rcspController == null) {
+        if (selected == null) {
             setStatus("Scan for the E05 first.");
+            return;
+        }
+        if (rcspController == null) initializeRcsp();
+        if (rcspController == null) {
+            setStatus("JieLi RCSP initialization failed. See diagnostic output.");
             return;
         }
         try {
@@ -1294,6 +1300,14 @@ public class MainActivity extends Activity {
                     setStatus("Service discovery failed: " + statusCode);
                     return;
                 }
+                // Discovery is deliberately passive. Do not subscribe to every
+                // notification characteristic or read every readable attribute
+                // automatically: some badge characteristics are vendor-specific,
+                // and the initial bulk GATT sequence obscures connection failures.
+                readQueue.clear();
+                descriptorQueue.clear();
+                readIndex = 0;
+                initialReadsStarted = false;
                 List<BluetoothGattService> services = bluetoothGatt.getServices();
                 trafficRecorder.record("BLE", "BADGE_TO_PHONE", "SERVICE_DISCOVERY_COMPLETE", null, null, null, statusCode, "service_count=" + services.size());
                 append("Discovered " + services.size() + " service(s):");
@@ -1301,19 +1315,9 @@ public class MainActivity extends Activity {
                     append("SERVICE " + service.getUuid());
                     for (BluetoothGattCharacteristic ch : service.getCharacteristics()) {
                         append("  CHAR " + characteristicLabel(ch.getUuid()) + " [" + ch.getUuid() + "] " + propertyNames(ch.getProperties()));
-                        if ((ch.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ) != 0) {
-                            readQueue.add(ch);
-                        }
-                        if ((ch.getProperties() & (BluetoothGattCharacteristic.PROPERTY_NOTIFY | BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0) {
-                            BluetoothGattDescriptor d = ch.getDescriptor(CCCD);
-                            if (d != null) descriptorQueue.add(d);
-                        }
                     }
                 }
-                setStatus("Services discovered. Enabling notifications and reading available characteristics.");
-                readIndex = 0;
-                initialReadsStarted = false;
-                writeNextDescriptor();
+                setStatus("Connected. Services discovered. No automatic reads or notifications were started.");
             });
         }
 
