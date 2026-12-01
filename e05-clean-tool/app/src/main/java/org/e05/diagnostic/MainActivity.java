@@ -1159,7 +1159,7 @@ public class MainActivity extends Activity {
         trafficToggleButton = addButton(root, "8. Start traffic capture");
         trafficSaveButton = addButton(root, "9. Save traffic capture (.json)");
         rcspConnectButton = addButton(root, "10. Connect using JieLi RCSP");
-        photoUploadButton = addButton(root, "11. Upload photo to E05");
+        photoUploadButton = addButton(root, "11. Upload photo(s) to E05");
         a2dProbeButton = addButton(root, "12. Query E05 display size (A2D)");
         videoInfoButton = addButton(root, "13. Query video-dial capabilities");
         gifUploadButton = addButton(root, "14. Upload animated GIF to E05");
