@@ -296,10 +296,11 @@ public class MainActivity extends Activity {
             return;
         }
         byte[] payload = new byte[13];
-        int bindFlags = 0;
-        if ("zh".equalsIgnoreCase(Locale.getDefault().getLanguage())) bindFlags |= 0x01;
-        if (DateFormat.is24HourFormat(this)) bindFlags |= 0x04;
-        payload[0] = (byte) bindFlags;
+        // ZRun's bind request encodes non-Chinese language in bit 1 and 12-hour
+        // format in bit 2. The flags are inverted from the human-readable settings.
+        int languageCode = "zh".equalsIgnoreCase(Locale.getDefault().getLanguage()) ? 0 : 1;
+        int hourSystem = DateFormat.is24HourFormat(this) ? 0 : 1;
+        payload[0] = (byte) ((hourSystem << 2) | (languageCode << 1));
         long deviceId = buildZrunCompatibleDeviceId();
         for (int i = 0; i < 6; i++) {
             byte value = (byte) ((deviceId >>> (8 * i)) & 0xFF);
@@ -328,38 +329,65 @@ public class MainActivity extends Activity {
     }
 
     private void parseBindResponse(byte[] payload) {
-        if (payload == null || payload.length != 23) {
-            append("E05 bind response had unexpected length: " + (payload == null ? 0 : payload.length));
+        if (payload == null || payload.length < 23) {
+            append("E05 bind response is incomplete: " + (payload == null ? 0 : payload.length)
+                    + " bytes; vendor parser requires at least 23.");
             return;
         }
         otaCheckResult = null;
         firmwareDownloadResult = null;
         deviceBindState = payload[0] & 0xFF;
         devicePactVersion = decodePaddedAscii(payload, 1, 3);
-        deviceFirmwareVersion = decodePaddedAscii(payload, 4, 3);
-        deviceSerialNumber = readIntBigEndian(payload, 7);
-        devicePlatform = readIntBigEndian(payload, 11);
-        deviceFunctionBytes = Arrays.copyOfRange(payload, 15, 20);
-        deviceUiVersion = decodePaddedAscii(payload, 20, 3);
-        deviceFunctionBit37 = deviceFunctionBytes.length == 5
+        deviceFirmwareVersion = decodePaddedAscii(payload, 4, 10);
+
+        int pactValue = 0;
+        try {
+            pactValue = Integer.parseInt(devicePactVersion.replace(".", ""));
+        } catch (NumberFormatException ignored) { }
+
+        devicePlatform = payload[14] & 0xFF;
+        deviceSerialNumber = payload[15] & 0xFF;
+        if (pactValue >= 26) {
+            if (payload.length < 17) {
+                append("E05 bind response is too short for the 16-bit serial field.");
+                return;
+            }
+            deviceSerialNumber |= (payload[16] & 0xFF) << 8;
+        }
+
+        int uiOffset = -1;
+        if (pactValue >= 29) uiOffset = 29;
+        else if (pactValue >= 27) uiOffset = 25;
+        else if (pactValue >= 26) uiOffset = 21;
+        if (pactValue >= 29 && payload.length < 33) {
+            append("E05 bind response protocol " + devicePactVersion + " requires 33 bytes; received "
+                    + payload.length + ". OTA identity is incomplete.");
+            return;
+        }
+        deviceUiVersion = uiOffset >= 0 && payload.length >= uiOffset + 4
+                ? decodePaddedAscii(payload, uiOffset, 4) : "";
+        deviceFunctionBytes = pactValue >= 29 && payload.length >= 33
+                ? Arrays.copyOfRange(payload, 25, 33) : new byte[0];
+        deviceFunctionBit37 = deviceFunctionBytes.length == 8
                 && ((deviceFunctionBytes[4] >>> 5) & 0x01) != 0;
+
         trafficRecorder.record("QIX_A2D", "BADGE_TO_PHONE", "BIND_RESPONSE",
                 E05_SERVICE_UUID.toString(), E05_NOTIFY_UUID.toString(), payload, deviceBindState,
-                "serial=" + Integer.toUnsignedString(deviceSerialNumber)
-                        + ", firmware=" + deviceFirmwareVersion
-                        + ", ui=" + deviceUiVersion + ", pact=" + devicePactVersion);
+                "serial=" + deviceSerialNumber + ", firmware=" + deviceFirmwareVersion
+                        + ", ui=" + deviceUiVersion + ", pact=" + devicePactVersion
+                        + ", platform=" + devicePlatform + ", function_config2=" + bytesToHex(deviceFunctionBytes)
+                        + ", function_bit37=" + deviceFunctionBit37);
         runOnUiThread(() -> {
-            setStatus("E05 identity received: serial " + Integer.toUnsignedString(deviceSerialNumber)
+            setStatus("E05 identity received: serial " + deviceSerialNumber
                     + ", firmware " + deviceFirmwareVersion);
             append("E05 bind response: state=" + deviceBindState
                     + ", pact=" + devicePactVersion
                     + ", firmware=" + deviceFirmwareVersion
-                    + ", serial=" + Integer.toUnsignedString(deviceSerialNumber)
-                    + ", platform=" + Integer.toUnsignedString(devicePlatform)
-                    + ", function_bytes=" + bytesToHex(deviceFunctionBytes)
+                    + ", serial=" + deviceSerialNumber
+                    + ", platform=" + devicePlatform
+                    + ", function_config2=" + bytesToHex(deviceFunctionBytes)
                     + ", function_bit37=" + deviceFunctionBit37
-                    + ", UI_version=" + deviceUiVersion
-                    + ", OTA_path=" + (deviceFunctionBit37 ? "Jieli OTA" : "Qix A2D"));
+                    + ", UI_version=" + (deviceUiVersion.isEmpty() ? "(not available)" : deviceUiVersion));
             refreshButtons();
         });
     }
