@@ -520,6 +520,107 @@ public class MainActivity extends Activity {
         return s;
     }
 
+
+    // Read the badge's USB Mass Storage interface directly from Android USB Host.
+    // UsbMassStorageReader issues read-only SCSI commands; it has no write path.
+    private void inspectUsbStorage() {
+        if (usbManager == null) {
+            setStatus("USB Host is unavailable on this phone.");
+            return;
+        }
+        UsbDevice candidate = null;
+        for (UsbDevice device : usbManager.getDeviceList().values()) {
+            if (UsbMassStorageReader.isMassStorage(device)) {
+                candidate = device;
+                if (device.getVendorId() == 0x0e46 && device.getProductId() == 0x4b55) break;
+            }
+        }
+        if (candidate == null) {
+            setStatus("No USB Mass Storage device found. Connect the E05 to the phone with a USB-OTG adapter and keep its display awake.");
+            append("Expected E05 USB identity observed on the computer: 0e46:4b55 (Jieli BR35 UDISK).");
+            return;
+        }
+        usbDevice = candidate;
+        usbResult = null;
+        refreshButtons();
+        if (!usbManager.hasPermission(candidate)) {
+            Intent permissionIntent = new Intent(ACTION_USB_PERMISSION);
+            permissionIntent.setPackage(getPackageName());
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
+            PendingIntent pending = PendingIntent.getBroadcast(this, 0, permissionIntent, flags);
+            usbManager.requestPermission(candidate, pending);
+            setStatus("Waiting for Android USB permission...");
+        } else {
+            readUsbStorage(candidate);
+        }
+    }
+
+    private void readUsbStorage(UsbDevice device) {
+        setStatus("Reading E05 USB storage in read-only mode...");
+        append("Opening USB mass-storage interface. Keep the E05 display awake until the read completes.");
+        new Thread(() -> {
+            UsbDeviceConnection connection = null;
+            try {
+                connection = usbManager.openDevice(device);
+                if (connection == null) throw new IllegalStateException("Android could not open the USB device.");
+                UsbMassStorageReader.Result result = UsbMassStorageReader.read(device, connection);
+                runOnUiThread(() -> {
+                    usbResult = result;
+                    setStatus("USB read complete: " + result.files.size() + " file(s), " + result.sectorCount + " sectors.");
+                    append(result.deviceDescription + " | " + result.sectorSize + " bytes/sector | " + result.sectorCount + " sectors");
+                    if (result.files.isEmpty()) append("No files found in the recognized FAT volume.");
+                    for (UsbMassStorageReader.FileEntry file : result.files) {
+                        append("FILE " + file.path + " | " + file.data.length + " bytes | SHA-256 " + file.sha256);
+                    }
+                    append("Read-only inspection complete. No delete, format, or write commands are implemented.");
+                    refreshButtons();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    usbResult = null;
+                    setStatus("USB inspection failed: " + e.getMessage());
+                    append("Keep the E05 display awake, reconnect the OTG cable, and retry.");
+                    refreshButtons();
+                });
+            } finally {
+                if (connection != null) try { connection.close(); } catch (Exception ignored) {}
+            }
+        }, "E05-USB-read").start();
+    }
+
+    private void saveUsbExport() {
+        if (usbResult == null || usbResult.files.isEmpty()) {
+            toast("Inspect the E05 USB storage first.");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/zip");
+        intent.putExtra(Intent.EXTRA_TITLE, "E05-USB-storage-export.zip");
+        startActivityForResult(intent, REQ_SAVE_USB);
+    }
+
+    private void writeUsbZip(OutputStream outputStream) throws Exception {
+        try (ZipOutputStream zip = new ZipOutputStream(outputStream)) {
+            StringBuilder manifest = new StringBuilder();
+            manifest.append("E05 USB STORAGE EXPORT\n");
+            manifest.append("Read-only file-level export; not a raw disk image or firmware backup.\n");
+            manifest.append("Device: ").append(usbResult.deviceDescription).append('\n');
+            manifest.append("Sector size: ").append(usbResult.sectorSize).append('\n');
+            manifest.append("Sector count: ").append(usbResult.sectorCount).append("\n\n");
+            for (UsbMassStorageReader.FileEntry file : usbResult.files) {
+                manifest.append(file.path).append("\t").append(file.data.length).append("\t").append(file.sha256).append('\n');
+                zip.putNextEntry(new ZipEntry("files/" + file.path));
+                zip.write(file.data);
+                zip.closeEntry();
+            }
+            zip.putNextEntry(new ZipEntry("MANIFEST.txt"));
+            zip.write(manifest.toString().getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+    }
+
     private void saveDump() {
         if (values.isEmpty()) {
             toast("No device information has been read yet.");
@@ -553,6 +654,9 @@ public class MainActivity extends Activity {
             if (requestCode == REQ_SAVE_DUMP) {
                 stream.write(buildDumpJson().toString(2).getBytes(StandardCharsets.UTF_8));
                 toast("Device information saved.");
+            } else if (requestCode == REQ_SAVE_USB) {
+                writeUsbZip(stream);
+                toast("Read-only USB file export saved. This is not a raw disk image or firmware backup.");
             } else if (requestCode == REQ_SAVE_FIRMWARE) {
                 synchronized (proprietaryCapture) {
                     stream.write(proprietaryCapture.toByteArray());
