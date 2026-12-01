@@ -75,6 +75,7 @@ public class MainActivity extends Activity {
     private boolean scanning;
     private boolean connected;
     private int readIndex;
+    private boolean initialReadsStarted;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -170,12 +171,12 @@ public class MainActivity extends Activity {
     }
 
     private void startScan() {
-        if (adapter == null || !adapter.isEnabled()) {
-            setStatus("Bluetooth is unavailable or switched off.");
-            return;
-        }
         if (!hasBluetoothPermissions()) {
             requestBluetoothPermissions();
+            return;
+        }
+        if (adapter == null || !adapter.isEnabled()) {
+            setStatus("Bluetooth is unavailable or switched off.");
             return;
         }
         try {
@@ -304,7 +305,7 @@ public class MainActivity extends Activity {
                 for (BluetoothGattService service : services) {
                     append("SERVICE " + service.getUuid());
                     for (BluetoothGattCharacteristic ch : service.getCharacteristics()) {
-                        append("  CHAR " + ch.getUuid() + " " + propertyNames(ch.getProperties()));
+                        append("  CHAR " + characteristicLabel(ch.getUuid()) + " [" + ch.getUuid() + "] " + propertyNames(ch.getProperties()));
                         if ((ch.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ) != 0) {
                             readQueue.add(ch);
                         }
@@ -315,9 +316,9 @@ public class MainActivity extends Activity {
                     }
                 }
                 setStatus("Services discovered. Enabling notifications and reading available characteristics.");
-                writeNextDescriptor();
                 readIndex = 0;
-                readNextCharacteristic();
+                initialReadsStarted = false;
+                writeNextDescriptor();
             });
         }
 
@@ -326,24 +327,31 @@ public class MainActivity extends Activity {
         }
 
         @Override public void onCharacteristicRead(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, int statusCode) {
-            handleCharacteristicValue(characteristic, characteristic.getValue(), statusCode);
+            handleCharacteristicValue(characteristic, characteristic.getValue(), statusCode, true);
         }
 
         @Override public void onCharacteristicRead(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, byte[] value, int statusCode) {
-            handleCharacteristicValue(characteristic, value, statusCode);
+            handleCharacteristicValue(characteristic, value, statusCode, true);
         }
 
         @Override public void onCharacteristicChanged(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic) {
-            handleCharacteristicValue(characteristic, characteristic.getValue(), BluetoothGatt.GATT_SUCCESS);
+            handleCharacteristicValue(characteristic, characteristic.getValue(), BluetoothGatt.GATT_SUCCESS, false);
         }
 
         @Override public void onCharacteristicChanged(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, byte[] value) {
-            handleCharacteristicValue(characteristic, value, BluetoothGatt.GATT_SUCCESS);
+            handleCharacteristicValue(characteristic, value, BluetoothGatt.GATT_SUCCESS, false);
         }
     };
 
     private void writeNextDescriptor() {
-        if (gatt == null || descriptorQueue.isEmpty()) return;
+        if (gatt == null) return;
+        if (descriptorQueue.isEmpty()) {
+            if (!initialReadsStarted) {
+                initialReadsStarted = true;
+                readNextCharacteristic();
+            }
+            return;
+        }
         BluetoothGattDescriptor descriptor = descriptorQueue.poll();
         BluetoothGattCharacteristic characteristic = descriptor.getCharacteristic();
         int properties = characteristic.getProperties();
@@ -353,13 +361,15 @@ public class MainActivity extends Activity {
         try {
             gatt.setCharacteristicNotification(characteristic, true);
             if (Build.VERSION.SDK_INT >= 33) {
-                gatt.writeDescriptor(descriptor, enable);
+                int result = gatt.writeDescriptor(descriptor, enable);
+                if (result != BluetoothStatusCodes.SUCCESS) writeNextDescriptor();
             } else {
                 descriptor.setValue(enable);
-                gatt.writeDescriptor(descriptor);
+                if (!gatt.writeDescriptor(descriptor)) writeNextDescriptor();
             }
         } catch (SecurityException e) {
-            append("Notification setup denied for " + characteristic.getUuid());
+            runOnUiThread(() -> append("Notification setup denied for " + characteristic.getUuid()));
+            writeNextDescriptor();
         }
     }
 
@@ -397,9 +407,9 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void handleCharacteristicValue(BluetoothGattCharacteristic characteristic, byte[] value, int statusCode) {
+    private void handleCharacteristicValue(BluetoothGattCharacteristic characteristic, byte[] value, int statusCode, boolean continueReads) {
         if (value == null || statusCode != BluetoothGatt.GATT_SUCCESS) {
-            handler.post(this::readNextCharacteristic);
+            if (continueReads) handler.post(this::readNextCharacteristic);
             return;
         }
         String serviceUuid = characteristic.getService().getUuid().toString();
@@ -414,12 +424,25 @@ public class MainActivity extends Activity {
             }
         }
         runOnUiThread(() -> {
-            append("VALUE " + key);
+            append("VALUE " + characteristicLabel(characteristic.getUuid()) + " " + key);
             append("  HEX: " + hex);
             if (!decoded.isEmpty()) append("  TEXT: " + decoded);
             refreshButtons();
         });
-        handler.postDelayed(this::readNextCharacteristic, 150);
+        if (continueReads) handler.postDelayed(this::readNextCharacteristic, 150);
+    }
+
+    private String characteristicLabel(UUID uuid) {
+        String id = uuid.toString().toLowerCase(Locale.US);
+        if (id.endsWith("-2a29-0000-1000-8000-00805f9b34fb")) return "Manufacturer";
+        if (id.endsWith("-2a24-0000-1000-8000-00805f9b34fb")) return "Model";
+        if (id.endsWith("-2a25-0000-1000-8000-00805f9b34fb")) return "Serial number";
+        if (id.endsWith("-2a26-0000-1000-8000-00805f9b34fb")) return "Firmware revision";
+        if (id.endsWith("-2a27-0000-1000-8000-00805f9b34fb")) return "Hardware revision";
+        if (id.endsWith("-2a28-0000-1000-8000-00805f9b34fb")) return "Software revision";
+        if (id.endsWith("-2a50-0000-1000-8000-00805f9b34fb")) return "PnP ID";
+        if (id.endsWith("-2a19-0000-1000-8000-00805f9b34fb")) return "Battery level";
+        return "Characteristic";
     }
 
     private String propertyNames(int p) {
