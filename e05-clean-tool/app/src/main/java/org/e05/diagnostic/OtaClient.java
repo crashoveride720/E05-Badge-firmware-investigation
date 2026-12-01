@@ -21,6 +21,9 @@ import java.util.Map;
 
 /** Recreates ZRun 2.9.9 Qix OTA config resolution, check request, and firmware download. */
 public final class OtaClient {
+    private static final long MAX_FIRMWARE_BYTES = 64L * 1024L * 1024L;
+    private static final int MAX_TEXT_RESPONSE_BYTES = 4 * 1024 * 1024;
+
     public static final String CONFIG_URL =
             "https://share-1304639232.cos.ap-shanghai.myqcloud.com/appconfig/qxOtaConfig.json";
     public static final String OTA_CHECK_URL = "https://www.zgntec.com/hy-cloud/app//upgrade";
@@ -71,13 +74,16 @@ public final class OtaClient {
         public final String sha256;
         public final String contentType;
         public final int httpStatus;
+        public final String finalUrl;
 
-        DownloadResult(File file, long bytes, String sha256, String contentType, int httpStatus) {
+        DownloadResult(File file, long bytes, String sha256, String contentType,
+                       int httpStatus, String finalUrl) {
             this.file = file;
             this.bytes = bytes;
             this.sha256 = sha256;
             this.contentType = contentType;
             this.httpStatus = httpStatus;
+            this.finalUrl = finalUrl;
         }
     }
 
@@ -152,6 +158,9 @@ public final class OtaClient {
         }
         if (destination == null) throw new IllegalArgumentException("Firmware destination is missing.");
         URL url = new URL(downloadAddress);
+        if (!"https".equalsIgnoreCase(url.getProtocol()) && !"http".equalsIgnoreCase(url.getProtocol())) {
+            throw new IllegalArgumentException("Firmware URL must use HTTP or HTTPS.");
+        }
         Map<String, String> requestHeaders = new HashMap<>();
         requestHeaders.put("Accept", "*/*");
         if (recorder != null) recorder.recordHttpRequest("GET", url.toString(), requestHeaders, null);
@@ -165,14 +174,22 @@ public final class OtaClient {
             connection.setInstanceFollowRedirects(true);
             connection.setRequestProperty("Accept", "*/*");
             int status = connection.getResponseCode();
+            String finalUrl = connection.getURL().toString();
             Map<String, String> responseHeaders = flattenHeaders(connection.getHeaderFields());
-            if (recorder != null) recorder.recordHttpResponse("GET", url.toString(),
-                    status, responseHeaders, null);
             if (status < 200 || status >= 300) {
                 byte[] error = readAll(connection.getErrorStream());
+                if (recorder != null) recorder.recordHttpResponse("GET", finalUrl,
+                        status, responseHeaders, error);
                 throw new IllegalStateException("Firmware download HTTP " + status + ": "
                         + new String(error, StandardCharsets.UTF_8));
             }
+            long declaredLength = connection.getContentLengthLong();
+            if (declaredLength > MAX_FIRMWARE_BYTES) {
+                throw new IllegalStateException("Firmware package exceeds the 64 MiB safety limit: "
+                        + declaredLength + " bytes.");
+            }
+            if (recorder != null) recorder.recordHttpResponse("GET", finalUrl,
+                    status, responseHeaders, null);
             File parent = destination.getParentFile();
             if (parent != null && !parent.exists() && !parent.mkdirs()) {
                 throw new IllegalStateException("Cannot create firmware cache directory.");
@@ -187,16 +204,29 @@ public final class OtaClient {
                     output.write(buffer, 0, read);
                     digest.update(buffer, 0, read);
                     count += read;
+                    if (count > MAX_FIRMWARE_BYTES) {
+                        throw new IllegalStateException("Firmware package exceeded the 64 MiB safety limit.");
+                    }
                 }
                 output.flush();
+            } catch (Exception downloadError) {
+                // Never leave a truncated package looking like a completed firmware image.
+                //noinspection ResultOfMethodCallIgnored
+                destination.delete();
+                throw downloadError;
+            }
+            if (count == 0) {
+                //noinspection ResultOfMethodCallIgnored
+                destination.delete();
+                throw new IllegalStateException("Firmware server returned an empty file.");
             }
             String sha256 = toHex(digest.digest());
             String contentType = connection.getContentType();
             if (recorder != null) recorder.record("HTTP", "SERVER_TO_PHONE", "FIRMWARE_FILE_SAVED",
-                    null, null, null, status, "url=" + url + ", bytes=" + count
-                            + ", sha256=" + sha256 + ", content_type=" + contentType
-                            + ", cache_file=" + destination.getName());
-            return new DownloadResult(destination, count, sha256, contentType, status);
+                    null, null, null, status, "requested_url=" + url + ", final_url=" + finalUrl
+                            + ", bytes=" + count + ", sha256=" + sha256
+                            + ", content_type=" + contentType + ", cache_file=" + destination.getName());
+            return new DownloadResult(destination, count, sha256, contentType, status, finalUrl);
         } finally {
             if (connection != null) connection.disconnect();
         }
@@ -284,7 +314,12 @@ public final class OtaClient {
         try (InputStream in = input; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[16384];
             int read;
-            while ((read = in.read(buffer)) != -1) output.write(buffer, 0, read);
+            while ((read = in.read(buffer)) != -1) {
+                if (output.size() + read > MAX_TEXT_RESPONSE_BYTES) {
+                    throw new IllegalStateException("OTA text response exceeds the 4 MiB safety limit.");
+                }
+                output.write(buffer, 0, read);
+            }
             return output.toByteArray();
         }
     }
