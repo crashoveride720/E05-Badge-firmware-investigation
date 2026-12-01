@@ -23,6 +23,7 @@ import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.Intent;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.BroadcastReceiver;
 import android.content.IntentFilter;
@@ -86,6 +87,7 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_PHOTO = 45;
     private static final int REQ_PICK_GIF = 46;
     private static final int REQ_EXPORT_FIRMWARE = 47;
+    private static final int REQ_PICK_VIDEO = 48;
     private static final UUID E05_SERVICE_UUID = UUID.fromString("c2e6fd00-e966-1000-8000-bef9c223df6a");
     private static final UUID E05_WRITE_UUID = UUID.fromString("c2e6fd02-e966-1000-8000-bef9c223df6a");
     private static final UUID E05_NOTIFY_UUID = UUID.fromString("c2e6fd01-e966-1000-8000-bef9c223df6a");
@@ -107,7 +109,7 @@ public class MainActivity extends Activity {
     private UsbMassStorageReader.Result usbResult;
     private Button usbInspectButton, usbExportButton;
     private Button trafficToggleButton, trafficSaveButton;
-    private Button rcspConnectButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton, bindButton;
+    private Button rcspConnectButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton, videoUploadButton, bindButton;
     private Button otaCheckButton, firmwareDownloadButton, firmwareExportButton, firmwareUpdateButton;
     private int a2dSequence;
     private int videoDialWidth;
@@ -134,6 +136,10 @@ public class MainActivity extends Activity {
     private RCSPController rcspController;
     private boolean rcspConnected;
     private boolean photoTransferActive;
+    private boolean photoPreparationActive;
+    private final Queue<File> pendingPhotoUploads = new ArrayDeque<>();
+    private int photoUploadTotal;
+    private int photoUploadDone;
     private final TrafficRecorder trafficRecorder = new TrafficRecorder();
     private boolean usbReceiverRegistered;
     private BluetoothLeScanner scanner;
@@ -677,6 +683,57 @@ public class MainActivity extends Activity {
         }, "E05-GIF-Convert").start();
     }
 
+    private void chooseVideo() {
+        if (!rcspConnected) {
+            setStatus("Connect through JieLi RCSP before uploading a video.");
+            return;
+        }
+        if (videoDialWidth <= 0 || videoDialHeight <= 0) {
+            setStatus("Query video-dial capabilities first (button 13).");
+            queryVideoDialInfo();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("video/*");
+        startActivityForResult(intent, REQ_PICK_VIDEO);
+    }
+
+    private void processVideoUri(Uri uri) {
+        if (!rcspConnected || videoDialWidth <= 0 || videoDialHeight <= 0) {
+            setStatus("The E05 connection or video-dial capabilities are unavailable.");
+            return;
+        }
+        if (gifTransferActive) {
+            setStatus("A GIF/video-dial transfer is already active.");
+            return;
+        }
+        gifTransferActive = true;
+        refreshButtons();
+        setStatus("Converting video to E05 MJPEG AVI (audio is not transferred)...");
+        new Thread(() -> {
+            File aviFile = new File(getCacheDir(), "video_" + (System.currentTimeMillis() / 1000L) + "_push.avi");
+            try {
+                VideoToAviConverter.convert(this, uri, aviFile, videoDialWidth, videoDialHeight);
+                byte[] packageBytes = QixVideoPackage.build(
+                        aviFile, videoDialWidth, videoDialHeight, videoDialBackgroundSupport);
+                runOnUiThread(() -> {
+                    append("Video converted: AVI=" + aviFile.length() + " bytes, Qix package="
+                            + packageBytes.length + " bytes, display=" + videoDialWidth + "x" + videoDialHeight
+                            + ", background_support=" + videoDialBackgroundSupport);
+                    startQixVideoTransfer(packageBytes);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    gifTransferActive = false;
+                    setStatus("Video conversion failed: " + e.getMessage());
+                    append("Video conversion failed: " + e);
+                    refreshButtons();
+                });
+            }
+        }, "E05-Video-Convert").start();
+    }
+
     private void startQixVideoTransfer(byte[] packageBytes) {
         qixVideoTransfer = new QixA2dVideoTransfer(this::sendA2dFrame, new QixA2dVideoTransfer.Listener() {
             @Override public void onProgress(int percent, int acknowledgedBytes, int totalBytes) {
@@ -841,6 +898,7 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("image/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(intent, REQ_PICK_PHOTO);
     }
 
@@ -860,7 +918,7 @@ public class MainActivity extends Activity {
                 (source.getHeight() - side) / 2, side, side);
         Bitmap scaled = Bitmap.createScaledBitmap(square, 368, 368, true);
         long epochSeconds = System.currentTimeMillis() / 1000L;
-        File outputFile = new File(getCacheDir(), "f_" + epochSeconds + ".jpg");
+        File outputFile = new File(getCacheDir(), "f_" + epochSeconds + "_" + System.currentTimeMillis() + ".jpg");
         try (FileOutputStream out = new FileOutputStream(outputFile)) {
             if (!scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)) {
                 throw new IllegalStateException("JPEG encoding failed.");
@@ -1057,11 +1115,12 @@ public class MainActivity extends Activity {
         a2dProbeButton = addButton(root, "12. Query E05 display size (A2D)");
         videoInfoButton = addButton(root, "13. Query video-dial capabilities");
         gifUploadButton = addButton(root, "14. Upload animated GIF to E05");
-        bindButton = addButton(root, "15. Read E05 identity (bind request)");
-        otaCheckButton = addButton(root, "16. Check for firmware update");
-        firmwareDownloadButton = addButton(root, "17. Download firmware package");
-        firmwareExportButton = addButton(root, "18. Export downloaded firmware package");
-        firmwareUpdateButton = addButton(root, "19. Firmware flashing disabled (validation pending)");
+        videoUploadButton = addButton(root, "15. Upload video file to E05");
+        bindButton = addButton(root, "16. Read E05 identity (bind request)");
+        otaCheckButton = addButton(root, "17. Check for firmware update");
+        firmwareDownloadButton = addButton(root, "18. Download firmware package");
+        firmwareExportButton = addButton(root, "19. Export downloaded firmware package");
+        firmwareUpdateButton = addButton(root, "20. Firmware flashing disabled (validation pending)");
         scanButton.setOnClickListener(v -> startScan());
         connectButton.setOnClickListener(v -> connectSelected());
         readButton.setOnClickListener(v -> readDeviceInformation());
@@ -1076,6 +1135,7 @@ public class MainActivity extends Activity {
         a2dProbeButton.setOnClickListener(v -> queryPictureSize());
         videoInfoButton.setOnClickListener(v -> queryVideoDialInfo());
         gifUploadButton.setOnClickListener(v -> chooseGif());
+        videoUploadButton.setOnClickListener(v -> chooseVideo());
         bindButton.setOnClickListener(v -> sendBindRequest());
         otaCheckButton.setOnClickListener(v -> checkFirmwareUpdate());
         firmwareDownloadButton.setOnClickListener(v -> downloadFirmwarePackage());
@@ -1123,11 +1183,14 @@ public class MainActivity extends Activity {
             rcspConnectButton.setText(rcspConnected ? "10. JieLi RCSP connected" : "10. Connect using JieLi RCSP");
         }
         if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive
-                && !gifTransferActive && !firmwareUpdateActive);
+                && !photoPreparationActive && !gifTransferActive && !firmwareUpdateActive);
         if (a2dProbeButton != null) a2dProbeButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive && !firmwareUpdateActive);
         if (videoInfoButton != null) videoInfoButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive && !firmwareUpdateActive);
         if (gifUploadButton != null) gifUploadButton.setEnabled(rcspConnected && !gifTransferActive
-                && !photoTransferActive && !firmwareUpdateActive && videoDialWidth > 0 && videoDialHeight > 0);
+                && !photoTransferActive && !photoPreparationActive && !firmwareUpdateActive && videoDialWidth > 0 && videoDialHeight > 0);
+        if (videoUploadButton != null) videoUploadButton.setEnabled(rcspConnected && !gifTransferActive
+                && !photoTransferActive && !photoPreparationActive && !firmwareUpdateActive
+                && videoDialWidth > 0 && videoDialHeight > 0);
         if (bindButton != null) bindButton.setEnabled(rcspConnected && !gifTransferActive && !photoTransferActive && !firmwareUpdateActive);
         if (otaCheckButton != null) otaCheckButton.setEnabled(rcspConnected && deviceSerialNumber != 0
                 && !deviceFirmwareVersion.isEmpty() && !gifTransferActive && !photoTransferActive && !firmwareUpdateActive);
@@ -1667,15 +1730,23 @@ public class MainActivity extends Activity {
             return;
         }
         if (requestCode == REQ_PICK_PHOTO) {
-            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                try {
-                    File photoFile = normalizePhoto(data.getData());
-                    startPhotoTransfer(photoFile);
-                } catch (Exception e) {
-                    setStatus("Photo preparation failed: " + e.getMessage());
-                    append("Photo preparation failed: " + e);
+            if (resultCode == RESULT_OK && data != null) {
+                List<Uri> selectedUris = new ArrayList<>();
+                ClipData clips = data.getClipData();
+                if (clips != null && clips.getItemCount() > 0) {
+                    for (int i = 0; i < clips.getItemCount(); i++) {
+                        Uri itemUri = clips.getItemAt(i).getUri();
+                        if (itemUri != null) selectedUris.add(itemUri);
+                    }
+                } else if (data.getData() != null) {
+                    selectedUris.add(data.getData());
                 }
+                if (!selectedUris.isEmpty()) prepareAndQueuePhotos(selectedUris);
             }
+            return;
+        }
+        if (requestCode == REQ_PICK_VIDEO) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) processVideoUri(data.getData());
             return;
         }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
