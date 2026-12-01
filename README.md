@@ -2,7 +2,7 @@
 
 A documented, evidence-led investigation to identify and obtain the firmware image for the ZRun E05 electronic badge.
 
-**Current objective:** obtain a copy of the E05 firmware for inspection. This project does not authorize flashing, writing to, or otherwise modifying the badge.
+**Current objective:** document the E05 protocol and build a clean Android companion app with verified device-management features. Firmware flashing remains disabled until the E05-specific update path is proven.
 
 ## Current status
 
@@ -14,6 +14,17 @@ A documented, evidence-led investigation to identify and obtain the firmware ima
 - The user's test of the double-slash route received an explicit illegal-request response. No firmware URL has been returned.
 - USB exposes a 1.51 MiB Jieli `BR35 UDISK` media volume. It disconnects when the screen sleeps; the read-only file copy contained user-uploaded display media, not firmware. See [USB observations](docs/usb-storage-observations.md).
 - The 2026-11-30 Android 17 bug report contains an extractable btsnooz v2 HCI capture (6,990 records). It shows BLE security-channel traffic and E05 HID registration, but no ATT/GATT packets; see [BLE capture analysis](docs/ble-capture-analysis-2026-11-30.md).
+
+## E05 Utility current status (2026-12-01)
+
+- Latest app build: **E05 Utility 1.3.3** (`org.e05.diagnostic`, versionCode 8); GitHub Actions build succeeded.
+- Fixed a runtime packaging failure by adding explicit `androidx.core:core:1.15.0`; the compiled APK contains `ActivityCompat`.
+- Physical E05 test now confirms JieLi RCSP connection and authentication.
+- Physical file operations now confirmed in both directions: one JPEG read from the badge and one 28,969-byte JPEG uploaded to badge storage (`SD Card 1)); SDK transfer callbacks reported success.
+- The next implementation priority is a usable in-app RCSP file browser/read-export workflow, while preserving the working JPEG upload path.
+- GIF/video compatibility and all firmware OTA operations remain unverified. Firmware flashing stays disabled.
+
+See [E05 Utility current engineering status](docs/e05-utility-current-status-2026-12-01.md) for the evidence, test details, limitations, and next steps.
 
 ## Tested ZRun APK
 
