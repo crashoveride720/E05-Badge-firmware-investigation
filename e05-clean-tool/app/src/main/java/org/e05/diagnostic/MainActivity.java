@@ -1252,9 +1252,19 @@ public class MainActivity extends Activity {
     }
 
     private void buildUi() {
+        // The outer ScrollView must contain the heading, status, and every action
+        // button. Previously only the diagnostic output was scrollable, leaving
+        // the lower controls unreachable on shorter phone displays.
+        ScrollView pageScroll = new ScrollView(this);
+        pageScroll.setFillViewport(true);
+        pageScroll.setVerticalScrollBarEnabled(true);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(20, 18, 20, 18);
+        pageScroll.addView(root, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+
         TextView heading = new TextView(this);
         heading.setText("E05 UTILITY");
         heading.setTextSize(23);
@@ -1307,15 +1317,20 @@ public class MainActivity extends Activity {
         otaCheckButton.setOnClickListener(v -> checkFirmwareUpdate());
         firmwareDownloadButton.setOnClickListener(v -> downloadFirmwarePackage());
         firmwareExportButton.setOnClickListener(v -> exportFirmwarePackage());
-        firmwareUpdateButton.setOnClickListener(v -> confirmFirmwareUpdate());
-        ScrollView scroll = new ScrollView(this);
+
+        // Keep diagnostic text in its own bounded viewport so it cannot make
+        // the action-button page unnecessarily long.
+        ScrollView logScroll = new ScrollView(this);
+        logScroll.setVerticalScrollBarEnabled(true);
         output = new TextView(this);
         output.setTextSize(13);
         output.setTextIsSelectable(true);
         output.setPadding(0, 14, 0, 0);
-        scroll.addView(output);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(root);
+        logScroll.addView(output);
+        int logHeight = (int) (160 * getResources().getDisplayMetrics().density);
+        root.addView(logScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, logHeight));
+        setContentView(pageScroll);
     }
 
     private Button addButton(LinearLayout parent, String label) {
