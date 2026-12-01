@@ -387,7 +387,7 @@ public class MainActivity extends Activity {
         }
 
         @Override public void onCharacteristicWrite(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, int statusCode) {
-            trafficRecorder.record("BLE", "BADGE_TO_PHONE", "CHARACTERISTIC_WRITE_RESULT", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), characteristic.getValue(), statusCode, null);
+            trafficRecorder.record("BLE", "PHONE_TO_BADGE", "CHARACTERISTIC_WRITE_RESULT", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), characteristic.getValue(), statusCode, null);
         }
 
         @Override public void onCharacteristicRead(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, int statusCode) {
@@ -441,6 +441,26 @@ public class MainActivity extends Activity {
         } catch (SecurityException e) {
             runOnUiThread(() -> append("Notification setup denied for " + characteristic.getUuid()));
             writeNextDescriptor();
+        }
+    }
+
+    // Route future file-transfer and OTA GATT writes through this method to log
+    // exact outbound payload bytes before Android hands them to the Bluetooth stack.
+    private boolean writeCharacteristicLogged(BluetoothGattCharacteristic characteristic, byte[] payload) {
+        if (gatt == null || characteristic == null || payload == null) return false;
+        trafficRecorder.record("BLE", "PHONE_TO_BADGE", "CHARACTERISTIC_WRITE_REQUEST",
+                characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), payload, null, null);
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                return gatt.writeCharacteristic(characteristic, payload, characteristic.getWriteType())
+                        == BluetoothStatusCodes.SUCCESS;
+            }
+            characteristic.setValue(payload);
+            return gatt.writeCharacteristic(characteristic);
+        } catch (SecurityException e) {
+            trafficRecorder.record("BLE", "LOCAL", "CHARACTERISTIC_WRITE_SECURITY_EXCEPTION",
+                    characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), payload, null, e.getMessage());
+            return false;
         }
     }
 
