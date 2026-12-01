@@ -45,6 +45,23 @@ For a returned download URL:
 
 No flashing or BLE writes are part of this workflow.
 
+## Priority 5 — Port media transfer with transaction recording
+
+1. Trace the ZRun app-side `sendDialFile` / `sendFileWithPreflight` / `sendPhotoFile` call paths to the JieLi RCSP file-transfer API.
+2. Identify which path is used for E05 photo/GIF upload and establish the actual media container, dimensions, naming rules, transfer mode, and destination directory.
+3. Trace the RCSP request/response packet formats and transfer state sequence from the bundled SDK code. Do not infer a command from a string name alone.
+4. Implement a media picker and file validation in the clean app, then route every outbound command and inbound acknowledgement through the traffic recorder.
+5. Compare the uploaded file with the USB-visible file after upload using filename, size, and SHA-256.
+
+## Priority 6 — OTA check and update transaction capture
+
+1. Capture the E05 bind-confirmation response and extract the actual adaptation serial, firmware version, and UI version from the vendor response; do not substitute the Generic Device Information serial.
+2. Trace the exact OTA preflight, `OtaConfigResolver`, `OTACheckManager`, and HTTP interceptor/header path in the retained APK.
+3. Wire the HTTP recorder into the OTA check client to save the exact request URL, method, redacted headers, body, response status, headers, and body.
+4. If the server returns a firmware URL, record redirect/final URL, byte count, SHA-256, and file identification.
+5. Trace the OTA BLE transaction and record every command, block offset, acknowledgement, checksum, and final device status.
+6. Keep firmware transfer disabled until the image is verified as E05-compatible and the update protocol is validated. No automatic update.
+
 ## Previously failed tests
 
 Do not repeat unchanged:
