@@ -101,7 +101,7 @@ public class MainActivity extends Activity {
     private UsbMassStorageReader.Result usbResult;
     private Button usbInspectButton, usbExportButton;
     private Button trafficToggleButton, trafficSaveButton;
-    private Button rcspConnectButton, photoUploadButton, a2dProbeButton;
+    private Button rcspConnectButton, photoUploadButton, a2dProbeButton, videoInfoButton;
     private int a2dSequence;
     private RCSPController rcspController;
     private boolean rcspConnected;
@@ -209,9 +209,20 @@ public class MainActivity extends Activity {
             if (data != null && data.length >= 6 && (data[0] & 0xFF) == 0x9E) {
                 int command = data[3] & 0xFF;
                 int payloadLength = (data[4] & 0xFF) | ((data[5] & 0xFF) << 8);
-                runOnUiThread(() -> append(String.format(Locale.US,
+                String detail = String.format(Locale.US,
                         "A2D response: command=0x%02X, payload_length=%d, frame=%s",
-                        command, payloadLength, bytesToHex(data))));
+                        command, payloadLength, bytesToHex(data));
+                if (command == 0x49 && payloadLength >= 8 && data.length >= 14) {
+                    int width = (data[6] & 0xFF) | ((data[7] & 0xFF) << 8);
+                    int height = (data[8] & 0xFF) | ((data[9] & 0xFF) << 8);
+                    int backgroundSupport = (data[10] & 0xFF) | ((data[11] & 0xFF) << 8);
+                    int backgroundState = (data[12] & 0xFF) | ((data[13] & 0xFF) << 8);
+                    detail += String.format(Locale.US,
+                            " | video=%dx%d background_support=%d background_state=%d",
+                            width, height, backgroundSupport, backgroundState);
+                }
+                String responseDetail = detail;
+                runOnUiThread(() -> append(responseDetail));
             }
         }
 
@@ -389,7 +400,7 @@ public class MainActivity extends Activity {
             setStatus("Connect through JieLi RCSP before querying the display.");
             return;
         }
-        byte[] frame = buildA2dFrame(0xDA, new byte[0]);
+        byte[] frame = buildA2dFrame(0xDA, new byte[0], false);
         trafficRecorder.record("QIX_A2D", "PHONE_TO_BADGE", "QUERY_PICTURE_SIZE",
                 E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), frame, null, selected.getAddress());
         boolean queued = rcspController.getBtOperation().writeDataToBLEDevice(
@@ -400,12 +411,29 @@ public class MainActivity extends Activity {
                 : "Display-size query was rejected by the BLE transport.");
     }
 
-    private byte[] buildA2dFrame(int command, byte[] payload) {
+    private void queryVideoDialInfo() {
+        if (!rcspConnected || rcspController == null || selected == null) {
+            setStatus("Connect through JieLi RCSP before querying video-dial capabilities.");
+            return;
+        }
+        byte[] frame = buildA2dFrame(0x49, new byte[0], true);
+        trafficRecorder.record("QIX_A2D", "PHONE_TO_BADGE", "QUERY_VIDEO_DIAL_INFO",
+                E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), frame, null, selected.getAddress());
+        boolean queued = rcspController.getBtOperation().writeDataToBLEDevice(
+                selected, E05_SERVICE_UUID, E05_WRITE_UUID, frame);
+        append("Video-dial capability query " + (queued ? "queued" : "rejected")
+                + ": " + bytesToHex(frame));
+        setStatus(queued ? "Video-dial capability query sent; waiting for E05 response."
+                : "Video-dial capability query was rejected by the BLE transport.");
+    }
+
+    private byte[] buildA2dFrame(int command, byte[] payload, boolean configRequest) {
         int sequence = a2dSequence & 0x0F;
         a2dSequence = (a2dSequence + 1) & 0x0F;
         int totalFrameLength = payload.length + 6;
         boolean fitsSingleBlePacket = totalFrameLength <= 20;
         int flags = ((sequence & 0x0F) << 3)
+                | (configRequest ? 0x80 : 0x00)
                 | (fitsSingleBlePacket ? 0x04 : 0x00)
                 | 0x02;
         byte[] body = new byte[payload.length + 4];
@@ -455,6 +483,7 @@ public class MainActivity extends Activity {
         rcspConnectButton = addButton(root, "10. Connect using JieLi RCSP");
         photoUploadButton = addButton(root, "11. Upload photo to E05");
         a2dProbeButton = addButton(root, "12. Query E05 display size (A2D)");
+        videoInfoButton = addButton(root, "13. Query video-dial capabilities");
         scanButton.setOnClickListener(v -> startScan());
         connectButton.setOnClickListener(v -> connectSelected());
         readButton.setOnClickListener(v -> readDeviceInformation());
@@ -467,6 +496,7 @@ public class MainActivity extends Activity {
         rcspConnectButton.setOnClickListener(v -> connectRcsp());
         photoUploadButton.setOnClickListener(v -> choosePhoto());
         a2dProbeButton.setOnClickListener(v -> queryPictureSize());
+        videoInfoButton.setOnClickListener(v -> queryVideoDialInfo());
         ScrollView scroll = new ScrollView(this);
         output = new TextView(this);
         output.setTextSize(13);
@@ -510,6 +540,7 @@ public class MainActivity extends Activity {
         }
         if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive);
         if (a2dProbeButton != null) a2dProbeButton.setEnabled(rcspConnected);
+        if (videoInfoButton != null) videoInfoButton.setEnabled(rcspConnected);
     }
 
     private boolean hasBluetoothPermissions() {
