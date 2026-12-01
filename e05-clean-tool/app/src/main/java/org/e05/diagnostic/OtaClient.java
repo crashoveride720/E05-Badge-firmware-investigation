@@ -134,10 +134,10 @@ public final class OtaClient {
             JSONObject body = root.optJSONObject("body");
             if (body == null) body = root.optJSONObject("data");
             String download = body == null ? "" : body.optString("download_address", "");
-            String title = body == null ? "" : body.optString("upgradeTitle", "");
-            String version = body == null ? "" : body.optString("upgradeVersion", "");
-            String size = body == null ? "" : body.optString("upgradeSize", "");
-            String description = body == null ? "" : body.optString("upgradeContent", "");
+            String title = body == null ? "" : body.optString("upgrade_title", "");
+            String version = body == null ? "" : body.optString("upgrade_version", "");
+            String size = body == null ? "" : body.optString("upgrade_size", "");
+            String description = body == null ? "" : body.optString("upgrade_content", "");
             return new CheckResult(resolvedModel, normalizedVersion, request.toString(),
                     responseText, code, message, download, title, version, size, description);
         } finally {
