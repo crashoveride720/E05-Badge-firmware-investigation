@@ -58,25 +58,24 @@ No flashing or BLE writes are part of this workflow.
 1. Query video-dial capabilities and confirm the reported display dimensions.
 2. Select a short animated GIF (initial test: 1–2 seconds).
 3. Verify conversion to 368 × 368 MJPEG AVI at 12 fps.
-4. Transfer using Qix A2D; capture every outgoing 20-byte fragment and incoming response.
+4. Transfer using Qix A2D; capture every outgoing 20-byte fragment and incoming response. Verify C5 response length 9/status 1/window+offset little-endian, C3 response length 5/status 0/acknowledged offset little-endian, and C1 response length 1/status 0 for completion.
 5. Verify the uploaded AVI appears on the E05 and plays correctly.
 6. Compare the exported file with the locally generated AVI and retain the traffic JSON.
 
 ### OTA identity, check and download
 1. Send the Qix bind request and capture the raw 0x61 response.
-2. Compare the clean-app serial, firmware version, UI version and function bytes with ZRun's parsed values. Confirm the bit-37 OTA transport selection.
-3. Verify the resolved model against the online/fallback qxOtaConfig mapping.
+2. Compare the clean-app 0x61 parser with ZRun. For pact values >=29, verify serial bytes 15–16 little-endian, firmware ASCII bytes 4–13, UI-version ASCII bytes 29–32, and function-config-2 bytes 25–32. Record bit 37, but do not infer firmware transport from it until confirmed.
+3. Verify the resolved model uses qxOtaConfig's cur_serial + update_mode=1 -> new_serial mapping (last matching entry wins).
 4. Check the update endpoint request fields and response against ZRun 2.9.9.
 5. If a firmware URL is returned, download the package and record the final URL, HTTP status, content type, byte count and SHA-256.
 6. Export the firmware package and inspect its format before flashing.
 
-### Firmware update
-1. Confirm the downloaded image is for the E05 serial/model and target firmware version.
-2. Confirm the update path selected from the actual function-byte bit 37 matches ZRun.
-3. Use a stable power source and keep the E05 connected.
-4. Start the update only after explicit confirmation.
-5. Record all BLE writes, notifications, progress, acknowledgements, errors and final result.
-6. After reboot, reconnect and re-read the bind identity to verify the firmware version changed as expected.
+### Firmware flashing — intentionally blocked
+- The clean app can perform the OTA check, capture the HTTP exchange, download a returned package, and export it with its SHA-256.
+- The firmware-flash button is disabled in this build.
+- The recovered Qix C0–C5 protocol is the video-dial media-transfer path and must not be used to flash firmware.
+- The original APK contains a separate JieLi OTA command/transport family, but the clean app's OTA transport bridge and package compatibility have not been validated on the physical E05.
+- Do not enable flashing until the original ZRun OTA transaction is captured against the E05, the correct transport is proven, and the downloaded package is identified as compatible with the device serial/model and target version.
 
 Do not count CI compilation as hardware validation. Do not claim a successful photo/GIF upload or firmware update until the physical E05 completes the corresponding test.
 
