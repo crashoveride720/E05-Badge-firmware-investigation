@@ -54,3 +54,15 @@ Do not repeat unchanged:
 - POST JSON double slash with `model=E05`.
 
 These tests did not produce a firmware URL.
+
+
+## Completed 2026-11-30 — Android HCI extraction
+
+| Test | Result | Interpretation |
+|---|---|---|
+| Extract `BTSNOOP_LOG_SUMMARY` from supplied Android bug report | PASS | Embedded btsnooz v2 decoded successfully to 316,350-byte btsnoop file with 6,990 HCI records. |
+| Re-run extraction using repository script | PASS | `scripts/extract-btsnooz.py` output matched the independently decoded capture byte-for-byte. |
+| Inspect ACL/L2CAP traffic for ATT | NEGATIVE RESULT | 56 ACL packets, all CID `0x0006` (SMP); zero ATT CID `0x0004` packets. No GATT payload to decode in this capture. |
+| Nobita local snoop socket at `127.0.0.1:8872` | FAIL / unresolved | `ECONNREFUSED` persisted although Android dumpstate says snoop mode is full and socket property is true. Cause not established. |
+
+Do not repeat the same Nobita port test or treat the extracted HCI capture as a GATT application-data capture. See [BLE capture analysis](../docs/ble-capture-analysis-2026-11-30.md).
