@@ -21,23 +21,19 @@ The recorder captures this app's own BLE GATT writes and their status callbacks,
 
 The recorder does not passively sniff a separate ZRun process or raw Bluetooth link-layer packets. Treat exported logs and firmware packages as private because they may contain device identifiers and application payloads.
 
-## Media upload and firmware update
+## Media upload and OTA workflows
 
-The clean app now contains these workflows:
+The clean app contains these workflows:
 
-- **Still photos:** normalizes a selected image to 368 × 368 JPEG and sends it through the JieLi RCSP `FileOpImpl.createBigFile` path. This remains hardware-unverified against E05 because the clean app's pinned JieLi SDK V4.2.0 differs from the older SDK embedded in ZRun.
-- **Animated GIFs:** decodes GIF frames, converts them to 368 × 368 MJPEG AVI at 12 fps, builds the Qix video-dial file header, and transfers it with the recovered Qix A2D UpdateManager sequence. Conversion is limited to 30 seconds and 1.45 MB.
-- **OTA discovery:** sends the ZRun-compatible Qix bind request, reads the bind response, resolves the OTA model through `qxOtaConfig.json`, and POSTs the original OTA check fields to the ZRun update endpoint.
-- **Firmware download:** downloads the returned firmware URL, records HTTP metadata, file size and SHA-256, and permits exporting the package.
-- **Firmware update:** exposes a confirmation-gated Qix A2D or JieLi OTA path, selected using the E05 function-byte bit used by ZRun. The JieLi OTA SDK is fetched from the official JieLi V4.2.0 repository. Qix packages are checked for the `BC AF` header before transfer.
+- **Still photos:** normalizes a selected image to 368 × 368 JPEG and sends it through the JieLi RCSP `FileOpImpl.createBigFile` path. This is implemented but still needs a physical E05 upload test; the clean app uses a newer pinned JieLi SDK than the older SDK embedded in ZRun.
+- **Animated GIFs:** converts selected GIF frames to 368 × 368 MJPEG AVI at 12 fps, builds the Qix video-dial package, and transfers it using the Qix A2D UpdateManager protocol. Conversion is limited to 30 seconds and 1.45 MB. The transfer state machine now follows the DEX-observed C5/C3/C1 response layouts, little-endian offsets, and UpdateManager frame flags. Hardware acceptance is still pending.
+- **OTA identity:** sends the Qix bind request (0x60), captures the 0x61 response, and parses the firmware identity. For protocol values at or above 29, the current DEX-derived parser reads the serial from bytes 15–16 little-endian, firmware version from bytes 4–13, UI version from bytes 29–32, and function-config-2 from bytes 25–32. These offsets still require comparison with a live E05 response.
+- **OTA check:** uses the bundled `qxOtaConfig.json` mapping. The recovered resolver matches `cur_serial` plus `update_mode=1` and returns the last matching `new_serial`. It then sends the ZRun 2.9.9 request fields (`model`, `type=OTA`, `version`, `appversion=2.9.9`) to the original update endpoint. Request and response details are captured.
+- **Firmware download:** downloads a server-provided URL, records the final URL after redirects, HTTP status, headers, file size and SHA-256, and allows exporting the binary package. Downloads are limited to 64 MiB.
 
-The firmware-update and media-transfer code compiles, but none of these transfers has yet been validated on the physical E05. In particular, the bind-response field offsets/function-byte interpretation, resolved OTA model, server response, firmware package format, and both flashing paths must be confirmed against the badge before relying on an update. Do not disconnect or power off the badge during a firmware update.
+**Firmware flashing is disabled in this build.** The recovered Qix C0–C5 sequence is the video-dial media-transfer protocol, not a verified firmware-flashing path. The original APK contains a separate JieLi OTA command/transport path, but the clean app's bridge and package compatibility have not been validated against the physical E05. The app must not send a firmware image until that transport and the downloaded package are verified.
 
-## Traffic capture
-
-The recorder captures this app's own BLE GATT writes and their status callbacks, incoming notifications, connection/discovery events, and OTA HTTP request/response details. The event limit is sized to retain a full 20-byte-fragmented media transfer. Firmware downloads are recorded by URL, status, headers, size and SHA-256; the binary file itself is saved separately and can be exported.
-
-The recorder does not passively sniff a separate ZRun process or raw Bluetooth link-layer packets. Treat exported logs and firmware packages as private because they may contain device identifiers and application payloads.
+All media and OTA workflows still require physical E05 testing. A successful APK build does not prove the badge accepted an upload, returned a valid update response, or produced a compatible firmware package.
 
 ## Build
 The GitHub Actions workflow `.github/workflows/build-e05-clean-tool.yml` builds and signs the APK.
