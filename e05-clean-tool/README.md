@@ -37,3 +37,13 @@ The USB reader locates a USB Mass Storage Bulk-Only Transport interface, reads t
 This is a **read-only file-level export**. The reader contains no SCSI WRITE command, filesystem mutation, delete, format, or firmware-flashing operation. It is not a raw disk image and does not imply that firmware is stored on the volume. The previously observed E05 volume contained user-uploaded display media.
 
 USB Host access depends on the phone, OTG adapter, E05 staying awake, and Android granting access to the mass-storage interface. USB hardware behavior must be validated on the actual E05 and phone.
+
+
+## Photo transfer work-in-progress
+
+The clean app now includes a JieLi RCSP connection path and a still-photo upload flow. It prepares a 368 × 368 JPEG and invokes the official JieLi FileOpImpl.createBigFile API against an online flash storage target. The app also records JieLi SDK logs, received BLE/SPP data callbacks, and transfer progress in the traffic JSON.
+
+This is an implementation milestone, not yet a verified E05 upload. The official SDK binary is pinned to V4.2.0; ZRun 2.9.9 embeds an older JieLi package/version. Hardware testing must confirm authentication, storage selection, upload completion, and the resulting BAG/f_*.jpg file before this feature is considered complete.
+
+GIF/video-dial transfer uses a separate Qix UpdateManager / BTCommandManager path in the original APK. That path and firmware OTA are still under investigation and are not enabled in the clean app.
+
