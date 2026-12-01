@@ -25,7 +25,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y apksigner aapt unzip
           # Ubuntu's zipalign package lacks the -P option. Install Google's Build Tools 35.0.0.
-          curl --fail --location --retry 3 https://dl.google.com/android/repository/build-tools_r35-linux.zip --output "$RUNNER_TEMP/build-tools.zip"
+          curl --fail --location --retry 3 https://dl.google.com/android/repository/build-tools_r35.0.0-linux.zip --output "$RUNNER_TEMP/build-tools.zip"
           mkdir -p "$RUNNER_TEMP/android-build-tools"
           unzip -q "$RUNNER_TEMP/build-tools.zip" -d "$RUNNER_TEMP/android-build-tools"
           ZIPALIGN_PATH="$(find "$RUNNER_TEMP/android-build-tools" -type f -name zipalign -print -quit)"
