@@ -434,14 +434,14 @@ public class MainActivity extends Activity {
 
     private String characteristicLabel(UUID uuid) {
         String id = uuid.toString().toLowerCase(Locale.US);
-        if (id.endsWith("-2a29-0000-1000-8000-00805f9b34fb")) return "Manufacturer";
-        if (id.endsWith("-2a24-0000-1000-8000-00805f9b34fb")) return "Model";
-        if (id.endsWith("-2a25-0000-1000-8000-00805f9b34fb")) return "Serial number";
-        if (id.endsWith("-2a26-0000-1000-8000-00805f9b34fb")) return "Firmware revision";
-        if (id.endsWith("-2a27-0000-1000-8000-00805f9b34fb")) return "Hardware revision";
-        if (id.endsWith("-2a28-0000-1000-8000-00805f9b34fb")) return "Software revision";
-        if (id.endsWith("-2a50-0000-1000-8000-00805f9b34fb")) return "PnP ID";
-        if (id.endsWith("-2a19-0000-1000-8000-00805f9b34fb")) return "Battery level";
+        if (id.endsWith("00002a29-0000-1000-8000-00805f9b34fb")) return "Manufacturer";
+        if (id.endsWith("00002a24-0000-1000-8000-00805f9b34fb")) return "Model";
+        if (id.endsWith("00002a25-0000-1000-8000-00805f9b34fb")) return "Serial number";
+        if (id.endsWith("00002a26-0000-1000-8000-00805f9b34fb")) return "Firmware revision";
+        if (id.endsWith("00002a27-0000-1000-8000-00805f9b34fb")) return "Hardware revision";
+        if (id.endsWith("00002a28-0000-1000-8000-00805f9b34fb")) return "Software revision";
+        if (id.endsWith("00002a50-0000-1000-8000-00805f9b34fb")) return "PnP ID";
+        if (id.endsWith("00002a19-0000-1000-8000-00805f9b34fb")) return "Battery level";
         return "Characteristic";
     }
 
