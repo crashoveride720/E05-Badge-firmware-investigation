@@ -160,8 +160,11 @@ public final class OtaClient {
         }
         if (destination == null) throw new IllegalArgumentException("Firmware destination is missing.");
         URL url = new URL(downloadAddress);
-        if (!"https".equalsIgnoreCase(url.getProtocol()) && !"http".equalsIgnoreCase(url.getProtocol())) {
-            throw new IllegalArgumentException("Firmware URL must use HTTP or HTTPS.");
+        if (!"https".equalsIgnoreCase(url.getProtocol())) {
+            throw new IllegalArgumentException("Firmware downloads must use HTTPS. Cleartext HTTP is not permitted.");
+        }
+        if (url.getUserInfo() != null) {
+            throw new IllegalArgumentException("Firmware URL must not contain embedded credentials.");
         }
         Map<String, String> requestHeaders = new HashMap<>();
         requestHeaders.put("Accept", "*/*");
