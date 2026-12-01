@@ -582,3 +582,32 @@ Confirmed from the report and decoded capture:
 - Nobita's local socket connection to `127.0.0.1:8872` returned `ECONNREFUSED` even though the bug report records the snoop socket property as enabled. The reason for the missing listener is unresolved.
 
 The report ZIP and decoded capture are not committed because Bluetooth captures may contain pairing/security material. Their hashes and provenance are in the capture-analysis document. Earlier statements that no HCI capture was present in the report are superseded by this extraction.
+
+
+## 2026-12-01 — ZRun media transfer paths recovered from the retained APK
+
+The retained ZRun 2.9.9 APK was inspected at the DEX method/code level. These are E05-app findings, not inferences from the E87 badge.
+
+### Photo path
+
+- ZRun's photo manager method hm/k.R creates a TransferTask through ql/f0.q.
+- ql/f0.q obtains the active RcspOpImpl through the app's WatchManager, selects the current target SDCardBean from FileBrowseManager.getOnlineDev() / DeviceChoseUtil.getTargetDev(), and sets TransferTask.Param.devHandler.
+- The APK's TransferTask.Param defaults are appHasCrc16=true, useFlash=false, and outputDirPath=null. The photo manager sets the storage handler and passes the local file path to the task.
+- The embedded task sends a DeviceExtendParamCmd.FileTransferParam query, computes CRC16, starts the large-file transfer, handles device name and offset/buffer requests, returns data chunks, and completes or cancels the transfer. The DEX directly references StartLargeFileTransferCmd, LargeFileTransferGetNameCmd, LargeFileTransferOpCmd, StopLargeFileTransferCmd, and CancelLargeFileTransferCmd.
+- This establishes the photo upload protocol family and task sequence. It does not by itself prove that the newer public JieLi SDK binary is wire-compatible with the older SDK embedded in ZRun.
+
+### GIF / video-dial path
+
+- ZRun's video-dial coroutine calls DialTool.sendVideoFile and then starts the Qix UpdateManager transfer flow. This is distinct from the JieLi TransferTask photo path.
+- The device media recovered from the USB volume consists of 368 × 368 MJPEG AVI files (12 fps for animated files; one slideshow file at 1 fps). The ZRun APK contains GIF/video conversion and video-dial handling code; the observed USB AVI format is consistent with that output.
+- The Qix BTCommandManager constants in the E05 APK include the frame marker 0x9E, set-send-file-type command 0xDC, video-dial query 0x49, picture-size query 0xDA, and OTA/update command IDs 0xC0 through 0xC5.
+- The E05 APK's ConstantsUUID class defines service c2e6fd00-e966-1000-8000-bef9c223df6a, notify characteristic c2e6fd01-e966-1000-8000-bef9c223df6a, write characteristic c2e6fd02-e966-1000-8000-bef9c223df6a, control-point characteristic c2e6fd03-e966-1000-8000-bef9c223df6a, and camera fast-write/notify characteristics FD04/FD05. The previously captured FD03 read was not the ordinary bulk-data write channel.
+
+### Clean-app implementation added
+
+- The build now fetches pinned official JieLi RCSP SDK V4.2.0 and its decryption AAR from the official Jieli-Tech/Android-JL_Bluetooth repository at commit 6293873b641ffd8d461773873ecedef1a9d9038d.
+- The clean app has a separate JieLi RCSP connection path, records SDK log output and incoming BLE/SPP data callbacks, and includes a photo picker that normalizes still images to 368 × 368 JPEG before calling the official FileOpImpl.createBigFile API against online internal flash storage.
+- The new photo-upload path is not yet hardware-verified on E05. The original app embeds an older JieLi package namespace/version; the new app uses the official V4.2.0 API. Do not claim a successful E05 upload until a physical transfer is completed and the resulting file is verified on the badge.
+- GIF/video-dial upload and firmware OTA are still not implemented in the clean app. The E05-specific Qix A2D frame sequence and OTA server model/serial parameters remain to be ported and verified.
+- SDK log capture and received BLE notifications are recorded. Raw outgoing bytes emitted internally by the SDK are not yet independently proven to be fully captured; validate this before describing the JSON export as a complete bidirectional wire capture.
+
