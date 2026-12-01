@@ -1,0 +1,20 @@
+[
+    {
+        "cur_serial": "783",
+        "new_serial": "795",
+        "update_mode": "1",
+        "version": "1.7.1"
+    },
+    {
+        "cur_serial": "790",
+        "new_serial": "796",
+        "update_mode": "1",
+        "version": "2.5.0"
+    },
+    {
+        "cur_serial": "790",
+        "new_serial": "797",
+        "update_mode": "1",
+        "version": "2.5.1"
+    }
+]
