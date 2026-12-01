@@ -158,8 +158,8 @@ public class MainActivity extends Activity {
                     .setPriority(BluetoothOption.PREFER_BLE)
                     .setMandatoryUseBLE(true)
                     .setUseDeviceAuth(true)
-                    .setMtu(509)
-                    .setBleScanStrategy(BluetoothConstant.NONE_FILTER);
+                    .setMtu(BluetoothConstant.BLE_MTU_MAX)
+                    .setBleScanMode(2);
             if (!RCSPController.isInit()) RCSPController.init(getApplicationContext(), option);
             rcspController = RCSPController.getInstance();
             rcspController.addBTRcspEventCallback(rcspEventCallback);
@@ -328,9 +328,10 @@ public class MainActivity extends Activity {
             refreshButtons();
             trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_START",
                     null, null, null, null, "file=" + file.getName() + ", size=" + file.length()
-                            + ", storage_type=" + target.getType() + ", storage_index=" + target.getIndex()
+                            + ", internal_flash=" + target.isFlash()
                             + ", dev_handler=" + target.getDevHandler());
-            append("Starting photo upload to storage " + target.getName() + " (handler " + target.getDevHandler() + ").");
+            append("Starting photo upload to " + (target.isFlash() ? "internal flash" : "online storage")
+                    + " (handler " + target.getDevHandler() + ").");
             fileOp.createBigFile(param, new OnTaskStateListener() {
                 @Override public void onStart() {
                     trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_STARTED",
