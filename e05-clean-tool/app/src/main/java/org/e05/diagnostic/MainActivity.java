@@ -189,6 +189,14 @@ public class MainActivity extends Activity {
     };
 
     private final BluetoothCallbackImpl rcspBluetoothCallback = new BluetoothCallbackImpl() {
+        @Override public void onBleWriteStatus(BluetoothDevice device, UUID service, UUID characteristic,
+                                               byte[] data, int status) {
+            trafficRecorder.record("BLE/RCSP", "PHONE_TO_BADGE", "WRITE",
+                    service == null ? null : service.toString(),
+                    characteristic == null ? null : characteristic.toString(), data, status,
+                    device == null ? null : device.getAddress());
+        }
+
         @Override public void onBleDataNotification(BluetoothDevice device, UUID service,
                                                      UUID characteristic, byte[] data) {
             trafficRecorder.record("BLE/RCSP", "BADGE_TO_PHONE", "NOTIFICATION",
