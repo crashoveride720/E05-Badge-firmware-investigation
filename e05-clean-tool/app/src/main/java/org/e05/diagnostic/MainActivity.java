@@ -24,8 +24,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Base64;
-import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -41,8 +39,8 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -60,7 +58,7 @@ public class MainActivity extends Activity {
     private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Map<String, BluetoothDevice> discovered = new LinkedHashMap<>();
+    private final Map<String, BluetoothDevice> discovered = new ConcurrentHashMap<>();
     private final Map<String, String> values = new LinkedHashMap<>();
     private final List<BluetoothGattCharacteristic> readQueue = new ArrayList<>();
     private final Queue<BluetoothGattDescriptor> descriptorQueue = new ArrayDeque<>();
@@ -323,7 +321,7 @@ public class MainActivity extends Activity {
         }
 
         @Override public void onDescriptorWrite(BluetoothGatt bluetoothGatt, BluetoothGattDescriptor descriptor, int statusCode) {
-            writeNextDescriptor();
+            runOnUiThread(() -> writeNextDescriptor());
         }
 
         @Override public void onCharacteristicRead(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, int statusCode) {
@@ -417,13 +415,13 @@ public class MainActivity extends Activity {
         String key = serviceUuid + "/" + charUuid;
         String hex = toHex(value);
         String decoded = printableAscii(value);
-        values.put(key, hex);
         if (serviceUuid.equalsIgnoreCase(E05_SERVICE)) {
             synchronized (proprietaryCapture) {
                 try { proprietaryCapture.write(value); } catch (Exception ignored) {}
             }
         }
         runOnUiThread(() -> {
+            values.put(key, hex);
             append("VALUE " + characteristicLabel(characteristic.getUuid()) + " " + key);
             append("  HEX: " + hex);
             if (!decoded.isEmpty()) append("  TEXT: " + decoded);
