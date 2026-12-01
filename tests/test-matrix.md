@@ -74,7 +74,7 @@ No flashing or BLE writes are part of this workflow.
 - The clean app can perform the OTA check, capture the HTTP exchange, download a returned package, and export it with its SHA-256.
 - The firmware-flash button is disabled in this build.
 - The recovered Qix C0–C5 protocol is the video-dial media-transfer path and must not be used to flash firmware.
-- The original APK contains a separate JieLi OTA command/transport family, but the clean app's OTA transport bridge and package compatibility have not been validated on the physical E05.
+- The original E05 updater uses Qix `OTAManager`, a subclass of JieLi `BluetoothOTAManager`; the clean adapter matches its recovered configuration but uses `RCSPController` instead of Qix `BluetoothHelper`. The transport bridge and package compatibility remain unvalidated on the physical E05.
 - Do not enable flashing until the original ZRun OTA transaction is captured against the E05, the correct transport is proven, and the downloaded package is identified as compatible with the device serial/model and target version.
 
 Do not count CI compilation as hardware validation. Do not claim a successful photo/GIF upload or firmware update until the physical E05 completes the corresponding test.
