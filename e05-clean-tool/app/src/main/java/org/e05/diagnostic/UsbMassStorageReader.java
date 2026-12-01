@@ -257,7 +257,6 @@ public final class UsbMassStorageReader {
                     if(depth<8 && cluster>=2) walkClusterDir(cluster,path,depth+1);
                 } else if(size>0 && files.size()<MAX_FILES && size<=MAX_VOLUME_BYTES) {
                     byte[] data;
-                    if(fatType==32 || fatType==16 || fatType==12) data=clusterChain(cluster,(int)size);
                     if(cluster<2) data=new byte[0]; else data=clusterChain(cluster,(int)size);
                     if(data.length>=size) files.add(new FileEntry(path,Arrays.copyOf(data,(int)size)));
                 }
