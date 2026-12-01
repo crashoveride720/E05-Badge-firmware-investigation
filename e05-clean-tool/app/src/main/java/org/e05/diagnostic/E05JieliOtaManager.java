@@ -96,9 +96,10 @@ public final class E05JieliOtaManager extends BluetoothOTAManager {
                 .setMtu(20)
                 .setUseReconnect(false)
                 .setUseAuthDevice(true)
-                .setNeedChangeMtu(false)
-                .setUseJLServer(false)
                 .setFirmwareFilePath(firmwareFilePath);
+        // The original bundled SDK exposes these options; the pinned public SDK may not.
+        setOptionalBoolean(configure, "setNeedChangeMtu", false);
+        setOptionalBoolean(configure, "setUseJLServer", false);
         RcspAuth.setAuthTimeout(5000L);
         configure(configure);
 
@@ -111,6 +112,15 @@ public final class E05JieliOtaManager extends BluetoothOTAManager {
                 int mtu = controller.getBtOperation().getBleMtu(connected);
                 if (gatt != null) onMtuChanged(gatt, mtu + 3, BluetoothGatt.GATT_SUCCESS);
             }
+        }
+    }
+
+    private static void setOptionalBoolean(Object target, String methodName, boolean value) {
+        try {
+            java.lang.reflect.Method method = target.getClass().getMethod(methodName, boolean.class);
+            method.invoke(target, value);
+        } catch (Exception ignored) {
+            // Optional configuration method is absent from some published SDK versions.
         }
     }
 
