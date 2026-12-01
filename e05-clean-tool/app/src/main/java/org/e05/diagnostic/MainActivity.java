@@ -437,8 +437,8 @@ public class MainActivity extends Activity {
 
     private void refreshButtons() {
         if (scanButton == null) return;
-        scanButton.setEnabled(adapter != null && !scanning && !connected);
-        connectButton.setEnabled(selected != null && !connected);
+        scanButton.setEnabled(adapter != null && !scanning && !connected && !rcspConnected);
+        connectButton.setEnabled(selected != null && !connected && !rcspConnected);
         connectButton.setText(connected ? "Connected" : "2. Connect");
         readButton.setEnabled(connected && gatt != null);
         dumpButton.setEnabled(!values.isEmpty());
@@ -448,7 +448,7 @@ public class MainActivity extends Activity {
         trafficToggleButton.setText(trafficRecorder.isEnabled() ? "8. Stop traffic capture" : "8. Start traffic capture");
         trafficSaveButton.setEnabled(trafficRecorder.size() > 0);
         if (rcspConnectButton != null) {
-            rcspConnectButton.setEnabled(selected != null && !rcspConnected);
+            rcspConnectButton.setEnabled(selected != null && !rcspConnected && !connected);
             rcspConnectButton.setText(rcspConnected ? "10. JieLi RCSP connected" : "10. Connect using JieLi RCSP");
         }
         if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive);
@@ -1016,5 +1016,9 @@ public class MainActivity extends Activity {
         try { if (scanner != null && scanning) scanner.stopScan(scanCallback); } catch (Exception ignored) {}
         try { if (gatt != null) gatt.close(); } catch (Exception ignored) {}
         if (usbReceiverRegistered) { try { unregisterReceiver(usbReceiver); } catch (Exception ignored) {} usbReceiverRegistered = false; }
+        if (rcspController != null) {
+            try { rcspController.removeBTRcspEventCallback(rcspEventCallback); } catch (Exception ignored) {}
+            try { if (rcspConnected && selected != null) rcspController.disconnectDevice(selected); } catch (Exception ignored) {}
+        }
     }
 }
