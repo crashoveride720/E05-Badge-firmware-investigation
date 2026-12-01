@@ -45,6 +45,7 @@ import com.jieli.bluetooth.constant.BluetoothConstant;
 import com.jieli.bluetooth.constant.StateCode;
 import com.jieli.bluetooth.impl.rcsp.RCSPController;
 import com.jieli.bluetooth.impl.rcsp.file.FileOpImpl;
+import com.jieli.bluetooth.interfaces.bluetooth.BluetoothCallbackImpl;
 import com.jieli.bluetooth.interfaces.rcsp.callback.BTRcspEventCallback;
 import com.jieli.bluetooth.interfaces.rcsp.callback.OnTaskStateListener;
 import com.jieli.bluetooth.utils.JL_Log;
@@ -162,6 +163,7 @@ public class MainActivity extends Activity {
             if (!RCSPController.isInit()) RCSPController.init(getApplicationContext(), option);
             rcspController = RCSPController.getInstance();
             rcspController.addBTRcspEventCallback(rcspEventCallback);
+            rcspController.getBtOperation().registerBluetoothCallback(rcspBluetoothCallback);
             JL_Log.setLog(true);
             JL_Log.setTagPrefix("E05");
             JL_Log.setLogOutput(line -> trafficRecorder.record("JIE LI SDK", "BIDIRECTIONAL",
@@ -185,6 +187,9 @@ public class MainActivity extends Activity {
             });
         }
 
+    };
+
+    private final BluetoothCallbackImpl rcspBluetoothCallback = new BluetoothCallbackImpl() {
         @Override public void onBleDataNotification(BluetoothDevice device, UUID service,
                                                      UUID characteristic, byte[] data) {
             trafficRecorder.record("BLE/RCSP", "BADGE_TO_PHONE", "NOTIFICATION",
@@ -1018,6 +1023,7 @@ public class MainActivity extends Activity {
         if (usbReceiverRegistered) { try { unregisterReceiver(usbReceiver); } catch (Exception ignored) {} usbReceiverRegistered = false; }
         if (rcspController != null) {
             try { rcspController.removeBTRcspEventCallback(rcspEventCallback); } catch (Exception ignored) {}
+            try { rcspController.getBtOperation().unregisterBluetoothCallback(rcspBluetoothCallback); } catch (Exception ignored) {}
             try { if (rcspConnected && selected != null) rcspController.disconnectDevice(selected); } catch (Exception ignored) {}
         }
     }
