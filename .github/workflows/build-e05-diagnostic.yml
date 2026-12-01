@@ -19,6 +19,9 @@ jobs:
       - name: Checkout investigation
         uses: actions/checkout@v4
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Install Android APK tooling
         run: |
           set -euo pipefail
