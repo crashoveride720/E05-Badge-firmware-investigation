@@ -15,6 +15,8 @@ The known proprietary service UUID is `C2E6FD00-E966-1000-8000-BEF9C223DF6A`.
 ## Firmware-backup qualification
 The documented evidence does not yet identify a firmware-read command or prove that the badge exposes a complete firmware image over GATT. The binary export is therefore named **firmware capture**, not a verified firmware backup. It saves only bytes actually delivered by readable characteristics or notifications; it does not invent or transmit an unknown firmware command.
 
+See the [privacy and security audit](../../docs/security-audit-e05-utility.md) for the permission, network, logging, and validation record.
+
 ## Privacy and security model
 
 - This is a standalone app; it does not load or embed ZRun DEX code.
