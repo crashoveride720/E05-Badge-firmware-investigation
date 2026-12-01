@@ -1,0 +1,521 @@
+package org.e05.diagnostic;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.bluetooth.BluetoothStatusCodes;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Base64;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Queue;
+import java.util.UUID;
+
+public class MainActivity extends Activity {
+    private static final int REQ_PERMS = 40;
+    private static final int REQ_SAVE_DUMP = 41;
+    private static final int REQ_SAVE_FIRMWARE = 42;
+    private static final String E05_SERVICE = "c2e6fd00-e966-1000-8000-bef9c223df6a";
+    private static final UUID DEVICE_INFO_SERVICE = UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb");
+    private static final UUID BATTERY_SERVICE = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
+    private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Map<String, BluetoothDevice> discovered = new LinkedHashMap<>();
+    private final Map<String, String> values = new LinkedHashMap<>();
+    private final List<BluetoothGattCharacteristic> readQueue = new ArrayList<>();
+    private final Queue<BluetoothGattDescriptor> descriptorQueue = new ArrayDeque<>();
+    private final ByteArrayOutputStream proprietaryCapture = new ByteArrayOutputStream();
+    private BluetoothAdapter adapter;
+    private BluetoothLeScanner scanner;
+    private BluetoothGatt gatt;
+    private BluetoothDevice selected;
+    private TextView status;
+    private TextView output;
+    private Button scanButton, connectButton, readButton, dumpButton, firmwareButton;
+    private boolean scanning;
+    private boolean connected;
+    private int readIndex;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        buildUi();
+        BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
+        adapter = manager == null ? null : manager.getAdapter();
+        setStatus("Ready. This build contains no advertising or analytics SDKs.");
+        refreshButtons();
+    }
+
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(20, 18, 20, 18);
+        TextView heading = new TextView(this);
+        heading.setText("E05 DIAGNOSTIC");
+        heading.setTextSize(23);
+        heading.setPadding(0, 0, 0, 10);
+        root.addView(heading);
+        status = new TextView(this);
+        status.setTextSize(14);
+        status.setPadding(0, 0, 0, 12);
+        root.addView(status);
+        scanButton = addButton(root, "1. Scan for E05");
+        connectButton = addButton(root, "2. Connect");
+        readButton = addButton(root, "3. Read device information");
+        dumpButton = addButton(root, "4. Save device information");
+        firmwareButton = addButton(root, "5. Save firmware capture (.bin)");
+        scanButton.setOnClickListener(v -> startScan());
+        connectButton.setOnClickListener(v -> connectSelected());
+        readButton.setOnClickListener(v -> readDeviceInformation());
+        dumpButton.setOnClickListener(v -> saveDump());
+        firmwareButton.setOnClickListener(v -> saveFirmwareCapture());
+        ScrollView scroll = new ScrollView(this);
+        output = new TextView(this);
+        output.setTextSize(13);
+        output.setTextIsSelectable(true);
+        output.setPadding(0, 14, 0, 0);
+        scroll.addView(output);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        setContentView(root);
+    }
+
+    private Button addButton(LinearLayout parent, String label) {
+        Button b = new Button(this);
+        b.setText(label);
+        parent.addView(b, new LinearLayout.LayoutParams(-1, -2));
+        return b;
+    }
+
+    private void setStatus(String text) {
+        status.setText(text);
+    }
+
+    private void append(String text) {
+        output.append(text + "\n");
+    }
+
+    private void refreshButtons() {
+        if (scanButton == null) return;
+        scanButton.setEnabled(adapter != null && !scanning);
+        connectButton.setEnabled(selected != null && !connected);
+        connectButton.setText(connected ? "Connected" : "2. Connect");
+        readButton.setEnabled(connected && gatt != null);
+        dumpButton.setEnabled(!values.isEmpty());
+        firmwareButton.setEnabled(proprietaryCapture.size() > 0);
+    }
+
+    private boolean hasBluetoothPermissions() {
+        if (Build.VERSION.SDK_INT < 31) {
+            return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        }
+        return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestBluetoothPermissions() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT}, REQ_PERMS);
+        } else {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_PERMS);
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQ_PERMS) {
+            boolean ok = true;
+            for (int result : results) ok &= result == PackageManager.PERMISSION_GRANTED;
+            if (ok) startScan();
+            else setStatus("Bluetooth permission denied. Grant Scan and Connect to use the badge.");
+        }
+    }
+
+    private void startScan() {
+        if (adapter == null || !adapter.isEnabled()) {
+            setStatus("Bluetooth is unavailable or switched off.");
+            return;
+        }
+        if (!hasBluetoothPermissions()) {
+            requestBluetoothPermissions();
+            return;
+        }
+        try {
+            scanner = adapter.getBluetoothLeScanner();
+            if (scanner == null) {
+                setStatus("BLE scanner unavailable.");
+                return;
+            }
+            discovered.clear();
+            scanning = true;
+            append("Scanning for nearby BLE devices...");
+            setStatus("Scanning for E05 (15 seconds).");
+            refreshButtons();
+            ScanSettings settings = new ScanSettings.Builder()
+                    .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                    .build();
+            scanner.startScan(null, settings, scanCallback);
+            handler.postDelayed(() -> stopScan("Scan complete."), 15000);
+        } catch (SecurityException e) {
+            setStatus("Bluetooth permission error: " + e.getMessage());
+        } catch (Exception e) {
+            setStatus("Scan failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
+    private final ScanCallback scanCallback = new ScanCallback() {
+        @Override public void onScanResult(int callbackType, ScanResult result) {
+            BluetoothDevice device = result.getDevice();
+            String address;
+            String name;
+            try {
+                address = device.getAddress();
+                name = device.getName();
+            } catch (SecurityException e) { return; }
+            if (address == null) return;
+            String shown = (name == null || name.trim().isEmpty()) ? "(unnamed)" : name;
+            discovered.put(address, device);
+            runOnUiThread(() -> {
+                setStatus("Found " + discovered.size() + " BLE device(s). Select E05 from the list.");
+                refreshButtons();
+            });
+        }
+    };
+
+    private void stopScan(String message) {
+        if (!scanning) return;
+        try { if (scanner != null) scanner.stopScan(scanCallback); } catch (SecurityException ignored) {}
+        scanning = false;
+        handler.removeCallbacksAndMessages(null);
+        List<BluetoothDevice> devices = new ArrayList<>(discovered.values());
+        if (devices.isEmpty()) {
+            setStatus("No BLE devices found. Keep the badge awake and scan again.");
+            refreshButtons();
+            return;
+        }
+        String[] labels = new String[devices.size()];
+        for (int i = 0; i < devices.size(); i++) {
+            BluetoothDevice d = devices.get(i);
+            String name;
+            String address;
+            try { name = d.getName(); address = d.getAddress(); }
+            catch (SecurityException e) { name = "E05"; address = "permission required"; }
+            labels[i] = (name == null ? "(unnamed)" : name) + "  |  " + address;
+        }
+        new AlertDialog.Builder(this).setTitle("Select the E05 badge")
+                .setItems(labels, (dialog, which) -> {
+                    selected = devices.get(which);
+                    String n;
+                    String a;
+                    try { n = selected.getName(); a = selected.getAddress(); }
+                    catch (SecurityException e) { n = "E05"; a = "unavailable"; }
+                    setStatus("Selected: " + n + " (" + a + ")");
+                    append("Selected device: " + n + " / " + a);
+                    refreshButtons();
+                }).setOnCancelListener(d -> setStatus(message)).show();
+        refreshButtons();
+    }
+
+    private void connectSelected() {
+        if (selected == null) return;
+        if (!hasBluetoothPermissions()) {
+            requestBluetoothPermissions();
+            return;
+        }
+        try {
+            setStatus("Connecting to " + selected.getAddress() + "...");
+            gatt = selected.connectGatt(this, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
+        } catch (SecurityException e) {
+            setStatus("Bluetooth permission error: " + e.getMessage());
+        } catch (Exception e) {
+            setStatus("Connection failed: " + e.getMessage());
+        }
+    }
+
+    private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
+        @Override public void onConnectionStateChange(BluetoothGatt bluetoothGatt, int statusCode, int newState) {
+            runOnUiThread(() -> {
+                if (statusCode != BluetoothGatt.GATT_SUCCESS) {
+                    setStatus("GATT connection error: " + statusCode);
+                    connected = false;
+                    refreshButtons();
+                    return;
+                }
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    connected = true;
+                    setStatus("Connected. Discovering services...");
+                    refreshButtons();
+                    try { bluetoothGatt.discoverServices(); }
+                    catch (SecurityException e) { setStatus("Permission error discovering services."); }
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    connected = false;
+                    setStatus("Disconnected.");
+                    refreshButtons();
+                }
+            });
+        }
+
+        @Override public void onServicesDiscovered(BluetoothGatt bluetoothGatt, int statusCode) {
+            runOnUiThread(() -> {
+                if (statusCode != BluetoothGatt.GATT_SUCCESS) {
+                    setStatus("Service discovery failed: " + statusCode);
+                    return;
+                }
+                List<BluetoothGattService> services = bluetoothGatt.getServices();
+                append("Discovered " + services.size() + " service(s):");
+                for (BluetoothGattService service : services) {
+                    append("SERVICE " + service.getUuid());
+                    for (BluetoothGattCharacteristic ch : service.getCharacteristics()) {
+                        append("  CHAR " + ch.getUuid() + " " + propertyNames(ch.getProperties()));
+                        if ((ch.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ) != 0) {
+                            readQueue.add(ch);
+                        }
+                        if ((ch.getProperties() & (BluetoothGattCharacteristic.PROPERTY_NOTIFY | BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0) {
+                            BluetoothGattDescriptor d = ch.getDescriptor(CCCD);
+                            if (d != null) descriptorQueue.add(d);
+                        }
+                    }
+                }
+                setStatus("Services discovered. Enabling notifications and reading available characteristics.");
+                writeNextDescriptor();
+                readIndex = 0;
+                readNextCharacteristic();
+            });
+        }
+
+        @Override public void onDescriptorWrite(BluetoothGatt bluetoothGatt, BluetoothGattDescriptor descriptor, int statusCode) {
+            writeNextDescriptor();
+        }
+
+        @Override public void onCharacteristicRead(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, int statusCode) {
+            handleCharacteristicValue(characteristic, characteristic.getValue(), statusCode);
+        }
+
+        @Override public void onCharacteristicRead(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, byte[] value, int statusCode) {
+            handleCharacteristicValue(characteristic, value, statusCode);
+        }
+
+        @Override public void onCharacteristicChanged(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic) {
+            handleCharacteristicValue(characteristic, characteristic.getValue(), BluetoothGatt.GATT_SUCCESS);
+        }
+
+        @Override public void onCharacteristicChanged(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, byte[] value) {
+            handleCharacteristicValue(characteristic, value, BluetoothGatt.GATT_SUCCESS);
+        }
+    };
+
+    private void writeNextDescriptor() {
+        if (gatt == null || descriptorQueue.isEmpty()) return;
+        BluetoothGattDescriptor descriptor = descriptorQueue.poll();
+        BluetoothGattCharacteristic characteristic = descriptor.getCharacteristic();
+        int properties = characteristic.getProperties();
+        byte[] enable = (properties & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
+                ? BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                : BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE;
+        try {
+            gatt.setCharacteristicNotification(characteristic, true);
+            if (Build.VERSION.SDK_INT >= 33) {
+                gatt.writeDescriptor(descriptor, enable);
+            } else {
+                descriptor.setValue(enable);
+                gatt.writeDescriptor(descriptor);
+            }
+        } catch (SecurityException e) {
+            append("Notification setup denied for " + characteristic.getUuid());
+        }
+    }
+
+    private void readDeviceInformation() {
+        if (gatt == null || !connected) {
+            setStatus("Connect to the badge first.");
+            return;
+        }
+        values.clear();
+        readQueue.clear();
+        for (BluetoothGattService service : gatt.getServices()) {
+            for (BluetoothGattCharacteristic characteristic : service.getCharacteristics()) {
+                if ((characteristic.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ) != 0) {
+                    readQueue.add(characteristic);
+                }
+            }
+        }
+        readIndex = 0;
+        readNextCharacteristic();
+    }
+
+    private void readNextCharacteristic() {
+        if (gatt == null || readIndex >= readQueue.size()) {
+            setStatus("Read complete. " + values.size() + " characteristic value(s) collected.");
+            runOnUiThread(this::refreshButtons);
+            return;
+        }
+        BluetoothGattCharacteristic characteristic = readQueue.get(readIndex++);
+        try {
+            boolean started = gatt.readCharacteristic(characteristic);
+            if (!started) handler.postDelayed(this::readNextCharacteristic, 350);
+        } catch (SecurityException e) {
+            append("Read permission denied: " + characteristic.getUuid());
+            handler.postDelayed(this::readNextCharacteristic, 100);
+        }
+    }
+
+    private void handleCharacteristicValue(BluetoothGattCharacteristic characteristic, byte[] value, int statusCode) {
+        if (value == null || statusCode != BluetoothGatt.GATT_SUCCESS) {
+            handler.post(this::readNextCharacteristic);
+            return;
+        }
+        String serviceUuid = characteristic.getService().getUuid().toString();
+        String charUuid = characteristic.getUuid().toString();
+        String key = serviceUuid + "/" + charUuid;
+        String hex = toHex(value);
+        String decoded = printableAscii(value);
+        values.put(key, hex);
+        if (serviceUuid.equalsIgnoreCase(E05_SERVICE)) {
+            synchronized (proprietaryCapture) {
+                try { proprietaryCapture.write(value); } catch (Exception ignored) {}
+            }
+        }
+        runOnUiThread(() -> {
+            append("VALUE " + key);
+            append("  HEX: " + hex);
+            if (!decoded.isEmpty()) append("  TEXT: " + decoded);
+            refreshButtons();
+        });
+        handler.postDelayed(this::readNextCharacteristic, 150);
+    }
+
+    private String propertyNames(int p) {
+        List<String> names = new ArrayList<>();
+        if ((p & BluetoothGattCharacteristic.PROPERTY_READ) != 0) names.add("READ");
+        if ((p & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0) names.add("WRITE");
+        if ((p & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) names.add("WRITE_NO_RESPONSE");
+        if ((p & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) names.add("NOTIFY");
+        if ((p & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) names.add("INDICATE");
+        return String.join("|", names);
+    }
+
+    private String toHex(byte[] bytes) {
+        StringBuilder b = new StringBuilder();
+        for (byte value : bytes) b.append(String.format(Locale.US, "%02X ", value & 0xff));
+        return b.toString().trim();
+    }
+
+    private String printableAscii(byte[] bytes) {
+        String s = new String(bytes, StandardCharsets.UTF_8).trim();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c != '\n' && c != '\r' && c != '\t' && (c < 32 || c > 126)) return "";
+        }
+        return s;
+    }
+
+    private void saveDump() {
+        if (values.isEmpty()) {
+            toast("No device information has been read yet.");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, "E05-device-info.json");
+        startActivityForResult(intent, REQ_SAVE_DUMP);
+    }
+
+    private void saveFirmwareCapture() {
+        if (proprietaryCapture.size() == 0) {
+            toast("No proprietary-service data captured. No firmware payload is available to save.");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/octet-stream");
+        intent.putExtra(Intent.EXTRA_TITLE, "E05-firmware-capture.bin");
+        startActivityForResult(intent, REQ_SAVE_FIRMWARE);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        try (OutputStream stream = getContentResolver().openOutputStream(uri)) {
+            if (stream == null) throw new IllegalStateException("Could not open destination.");
+            if (requestCode == REQ_SAVE_DUMP) {
+                stream.write(buildDumpJson().toString(2).getBytes(StandardCharsets.UTF_8));
+                toast("Device information saved.");
+            } else if (requestCode == REQ_SAVE_FIRMWARE) {
+                synchronized (proprietaryCapture) {
+                    stream.write(proprietaryCapture.toByteArray());
+                }
+                toast("Raw proprietary-service capture saved. This is not verified firmware.");
+            }
+        } catch (Exception e) {
+            toast("Save failed: " + e.getMessage());
+        }
+    }
+
+    private JSONObject buildDumpJson() throws Exception {
+        JSONObject root = new JSONObject();
+        root.put("tool", "E05 Diagnostic");
+        root.put("captured_at", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(new Date()));
+        root.put("device_name", selected == null ? JSONObject.NULL : selected.getName());
+        root.put("device_address", selected == null ? JSONObject.NULL : selected.getAddress());
+        JSONArray entries = new JSONArray();
+        for (Map.Entry<String, String> entry : values.entrySet()) {
+            JSONObject item = new JSONObject();
+            item.put("service_and_characteristic", entry.getKey());
+            item.put("hex", entry.getValue());
+            entries.put(item);
+        }
+        root.put("characteristics", entries);
+        root.put("firmware_capture_note", "Raw bytes collected from the E05 proprietary GATT service. Not verified as a complete firmware image.");
+        return root;
+    }
+
+    private void toast(String text) {
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+    }
+
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        try { if (scanner != null && scanning) scanner.stopScan(scanCallback); } catch (Exception ignored) {}
+        try { if (gatt != null) gatt.close(); } catch (Exception ignored) {}
+    }
+}
