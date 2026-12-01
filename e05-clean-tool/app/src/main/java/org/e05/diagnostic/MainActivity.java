@@ -81,6 +81,8 @@ public class MainActivity extends Activity {
     private static final int REQ_SAVE_USB = 43;
     private static final int REQ_SAVE_TRAFFIC = 44;
     private static final int REQ_PICK_PHOTO = 45;
+    private static final UUID E05_SERVICE_UUID = UUID.fromString("c2e6fd00-e966-1000-8000-bef9c223df6a");
+    private static final UUID E05_WRITE_UUID = UUID.fromString("c2e6fd02-e966-1000-8000-bef9c223df6a");
     private static final String ACTION_USB_PERMISSION = "org.e05.diagnostic.USB_PERMISSION";
     private static final String E05_SERVICE = "c2e6fd00-e966-1000-8000-bef9c223df6a";
     private static final UUID DEVICE_INFO_SERVICE = UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb");
@@ -99,7 +101,8 @@ public class MainActivity extends Activity {
     private UsbMassStorageReader.Result usbResult;
     private Button usbInspectButton, usbExportButton;
     private Button trafficToggleButton, trafficSaveButton;
-    private Button rcspConnectButton, photoUploadButton;
+    private Button rcspConnectButton, photoUploadButton, a2dProbeButton;
+    private int a2dSequence;
     private RCSPController rcspController;
     private boolean rcspConnected;
     private boolean photoTransferActive;
@@ -203,6 +206,13 @@ public class MainActivity extends Activity {
                     service == null ? null : service.toString(),
                     characteristic == null ? null : characteristic.toString(), data, 0,
                     device == null ? null : device.getAddress());
+            if (data != null && data.length >= 6 && (data[0] & 0xFF) == 0x9E) {
+                int command = data[3] & 0xFF;
+                int payloadLength = (data[4] & 0xFF) | ((data[5] & 0xFF) << 8);
+                runOnUiThread(() -> append(String.format(Locale.US,
+                        "A2D response: command=0x%02X, payload_length=%d, frame=%s",
+                        command, payloadLength, bytesToHex(data))));
+            }
         }
 
         @Override public void onSppDataNotification(BluetoothDevice device, byte[] data) {
@@ -374,6 +384,52 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void queryPictureSize() {
+        if (!rcspConnected || rcspController == null || selected == null) {
+            setStatus("Connect through JieLi RCSP before querying the display.");
+            return;
+        }
+        byte[] frame = buildA2dFrame(0xDA, new byte[0]);
+        trafficRecorder.record("QIX_A2D", "PHONE_TO_BADGE", "QUERY_PICTURE_SIZE",
+                E05_SERVICE_UUID.toString(), E05_WRITE_UUID.toString(), frame, null, selected.getAddress());
+        boolean queued = rcspController.getBtOperation().writeDataToBLEDevice(
+                selected, E05_SERVICE_UUID, E05_WRITE_UUID, frame);
+        append("A2D picture-size query " + (queued ? "queued" : "rejected")
+                + ": " + bytesToHex(frame));
+        setStatus(queued ? "Display-size query sent; waiting for E05 response."
+                : "Display-size query was rejected by the BLE transport.");
+    }
+
+    private byte[] buildA2dFrame(int command, byte[] payload) {
+        int sequence = a2dSequence & 0x0F;
+        a2dSequence = (a2dSequence + 1) & 0x0F;
+        int totalFrameLength = payload.length + 6;
+        boolean fitsSingleBlePacket = totalFrameLength <= 20;
+        int flags = ((sequence & 0x0F) << 3)
+                | (fitsSingleBlePacket ? 0x04 : 0x00)
+                | 0x02;
+        byte[] body = new byte[payload.length + 4];
+        body[0] = (byte) flags;
+        body[1] = (byte) (command & 0xFF);
+        body[2] = (byte) (payload.length & 0xFF);
+        body[3] = (byte) ((payload.length >>> 8) & 0xFF);
+        System.arraycopy(payload, 0, body, 4, payload.length);
+        int checksum = 0;
+        for (byte value : body) checksum = (checksum + (value & 0xFF)) & 0xFF;
+        byte[] frame = new byte[body.length + 2];
+        frame[0] = (byte) 0x9E;
+        frame[1] = (byte) checksum;
+        System.arraycopy(body, 0, frame, 2, body.length);
+        return frame;
+    }
+
+    private String bytesToHex(byte[] bytes) {
+        if (bytes == null) return "";
+        StringBuilder out = new StringBuilder(bytes.length * 3);
+        for (byte value : bytes) out.append(String.format(Locale.US, "%02X ", value & 0xFF));
+        return out.toString().trim();
+    }
+
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -398,6 +454,7 @@ public class MainActivity extends Activity {
         trafficSaveButton = addButton(root, "9. Save traffic capture (.json)");
         rcspConnectButton = addButton(root, "10. Connect using JieLi RCSP");
         photoUploadButton = addButton(root, "11. Upload photo to E05");
+        a2dProbeButton = addButton(root, "12. Query E05 display size (A2D)");
         scanButton.setOnClickListener(v -> startScan());
         connectButton.setOnClickListener(v -> connectSelected());
         readButton.setOnClickListener(v -> readDeviceInformation());
@@ -409,6 +466,7 @@ public class MainActivity extends Activity {
         trafficSaveButton.setOnClickListener(v -> saveTrafficCapture());
         rcspConnectButton.setOnClickListener(v -> connectRcsp());
         photoUploadButton.setOnClickListener(v -> choosePhoto());
+        a2dProbeButton.setOnClickListener(v -> queryPictureSize());
         ScrollView scroll = new ScrollView(this);
         output = new TextView(this);
         output.setTextSize(13);
@@ -451,6 +509,7 @@ public class MainActivity extends Activity {
             rcspConnectButton.setText(rcspConnected ? "10. JieLi RCSP connected" : "10. Connect using JieLi RCSP");
         }
         if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive);
+        if (a2dProbeButton != null) a2dProbeButton.setEnabled(rcspConnected);
     }
 
     private boolean hasBluetoothPermissions() {
