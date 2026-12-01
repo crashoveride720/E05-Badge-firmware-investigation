@@ -424,11 +424,12 @@ public class MainActivity extends Activity {
                 try { proprietaryCapture.write(value); } catch (Exception ignored) {}
             }
         }
+        final String decodedValue = decoded;
         runOnUiThread(() -> {
             values.put(key, hex);
             append("VALUE " + characteristicLabel(characteristic.getUuid()) + " " + key);
             append("  HEX: " + hex);
-            if (!decoded.isEmpty()) append("  VALUE: " + decoded);
+            if (!decodedValue.isEmpty()) append("  VALUE: " + decodedValue);
             refreshButtons();
         });
         if (continueReads) handler.postDelayed(this::readNextCharacteristic, 150);
