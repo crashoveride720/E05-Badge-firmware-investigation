@@ -13,6 +13,8 @@ import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.bluetooth.BluetoothStatusCodes;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
@@ -37,10 +39,24 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.jieli.bluetooth.bean.BluetoothOption;
+import com.jieli.bluetooth.bean.file.op.CreateFileParam;
+import com.jieli.bluetooth.constant.BluetoothConstant;
+import com.jieli.bluetooth.constant.StateCode;
+import com.jieli.bluetooth.impl.rcsp.RCSPController;
+import com.jieli.bluetooth.impl.rcsp.file.FileOpImpl;
+import com.jieli.bluetooth.interfaces.rcsp.callback.BTRcspEventCallback;
+import com.jieli.bluetooth.interfaces.rcsp.callback.OnTaskStateListener;
+import com.jieli.bluetooth.utils.JL_Log;
+import com.jieli.filebrowse.bean.SDCardBean;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -63,6 +79,7 @@ public class MainActivity extends Activity {
     private static final int REQ_SAVE_FIRMWARE = 42;
     private static final int REQ_SAVE_USB = 43;
     private static final int REQ_SAVE_TRAFFIC = 44;
+    private static final int REQ_PICK_PHOTO = 45;
     private static final String ACTION_USB_PERMISSION = "org.e05.diagnostic.USB_PERMISSION";
     private static final String E05_SERVICE = "c2e6fd00-e966-1000-8000-bef9c223df6a";
     private static final UUID DEVICE_INFO_SERVICE = UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb");
@@ -81,6 +98,10 @@ public class MainActivity extends Activity {
     private UsbMassStorageReader.Result usbResult;
     private Button usbInspectButton, usbExportButton;
     private Button trafficToggleButton, trafficSaveButton;
+    private Button rcspConnectButton, photoUploadButton;
+    private RCSPController rcspController;
+    private boolean rcspConnected;
+    private boolean photoTransferActive;
     private final TrafficRecorder trafficRecorder = new TrafficRecorder();
     private boolean usbReceiverRegistered;
     private BluetoothLeScanner scanner;
@@ -119,6 +140,7 @@ public class MainActivity extends Activity {
         BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
         adapter = manager == null ? null : manager.getAdapter();
         usbManager = (UsbManager) getSystemService(USB_SERVICE);
+        initializeRcsp();
         IntentFilter usbFilter = new IntentFilter(ACTION_USB_PERMISSION);
         usbFilter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbReceiver, usbFilter, Context.RECEIVER_NOT_EXPORTED);
@@ -127,6 +149,230 @@ public class MainActivity extends Activity {
         setStatus("Ready. This build contains no advertising or analytics SDKs.");
         append("Firmware export is a raw capture of bytes the badge exposes. A complete firmware image is not yet verified.");
         refreshButtons();
+    }
+
+    private void initializeRcsp() {
+        try {
+            BluetoothOption option = BluetoothOption.createDefaultOption()
+                    .setPriority(BluetoothOption.PREFER_BLE)
+                    .setMandatoryUseBLE(true)
+                    .setUseDeviceAuth(true)
+                    .setMtu(509)
+                    .setBleScanStrategy(BluetoothConstant.NONE_FILTER);
+            if (!RCSPController.isInit()) RCSPController.init(getApplicationContext(), option);
+            rcspController = RCSPController.getInstance();
+            rcspController.addBTRcspEventCallback(rcspEventCallback);
+            JL_Log.setLog(true);
+            JL_Log.setTagPrefix("E05");
+            JL_Log.setLogOutput(line -> trafficRecorder.record("JIE LI SDK", "BIDIRECTIONAL",
+                    "SDK_LOG", null, null, line == null ? null : line.getBytes(StandardCharsets.UTF_8), null, null));
+            append("JieLi RCSP SDK initialized. SDK logs and received BLE data are included in traffic capture.");
+        } catch (Exception e) {
+            append("JieLi RCSP initialization failed: " + e.getMessage());
+        }
+    }
+
+    private final BTRcspEventCallback rcspEventCallback = new BTRcspEventCallback() {
+        @Override public void onConnection(BluetoothDevice device, int state) {
+            trafficRecorder.record("JIE LI RCSP", "LOCAL", "CONNECTION_STATE", null, null, null, state,
+                    device == null ? null : device.getAddress());
+            runOnUiThread(() -> {
+                rcspConnected = state == StateCode.CONNECTION_OK;
+                setStatus(rcspConnected ? "JieLi RCSP connected. Internal storage is available for upload."
+                        : "JieLi RCSP connection state: " + state);
+                append("RCSP connection state=" + state + (device == null ? "" : " device=" + device.getAddress()));
+                refreshButtons();
+            });
+        }
+
+        @Override public void onBleDataNotification(BluetoothDevice device, UUID service,
+                                                     UUID characteristic, byte[] data) {
+            trafficRecorder.record("BLE/RCSP", "BADGE_TO_PHONE", "NOTIFICATION",
+                    service == null ? null : service.toString(),
+                    characteristic == null ? null : characteristic.toString(), data, 0,
+                    device == null ? null : device.getAddress());
+        }
+
+        @Override public void onSppDataNotification(BluetoothDevice device, byte[] data) {
+            trafficRecorder.record("SPP/RCSP", "BADGE_TO_PHONE", "NOTIFICATION",
+                    null, null, data, 0, device == null ? null : device.getAddress());
+        }
+    };
+
+    private void connectRcsp() {
+        if (!hasBluetoothPermissions()) {
+            requestBluetoothPermissions();
+            return;
+        }
+        if (selected == null || rcspController == null) {
+            setStatus("Scan for the E05 first.");
+            return;
+        }
+        try {
+            if (gatt != null) {
+                try { gatt.disconnect(); } catch (Exception ignored) { }
+                try { gatt.close(); } catch (Exception ignored) { }
+                gatt = null;
+                connected = false;
+            }
+            rcspConnected = false;
+            refreshButtons();
+            setStatus("Connecting through JieLi RCSP...");
+            trafficRecorder.record("JIE LI RCSP", "PHONE_TO_BADGE", "CONNECT_REQUEST",
+                    null, null, null, null, selected.getAddress());
+            rcspController.connectDevice(selected, BluetoothConstant.PROTOCOL_TYPE_BLE);
+        } catch (Exception e) {
+            setStatus("RCSP connect failed: " + e.getMessage());
+        }
+    }
+
+    private void choosePhoto() {
+        if (!rcspConnected) {
+            setStatus("Connect through JieLi RCSP before uploading a photo.");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        startActivityForResult(intent, REQ_PICK_PHOTO);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_PHOTO && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            try {
+                File photoFile = normalizePhoto(uri);
+                startPhotoTransfer(photoFile);
+            } catch (Exception e) {
+                setStatus("Photo preparation failed: " + e.getMessage());
+                append("Photo preparation failed: " + e);
+            }
+        }
+    }
+
+    private File normalizePhoto(Uri uri) throws Exception {
+        String mime = getContentResolver().getType(uri);
+        if (mime != null && mime.equalsIgnoreCase("image/gif")) {
+            throw new IllegalArgumentException("Animated GIFs use a separate video-dial transfer path; GIF upload is not enabled in this build.");
+        }
+        Bitmap source;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IllegalStateException("Cannot open selected image.");
+            source = BitmapFactory.decodeStream(in);
+        }
+        if (source == null) throw new IllegalArgumentException("Selected file is not a supported bitmap image.");
+        int side = Math.min(source.getWidth(), source.getHeight());
+        Bitmap square = Bitmap.createBitmap(source, (source.getWidth() - side) / 2,
+                (source.getHeight() - side) / 2, side, side);
+        Bitmap scaled = Bitmap.createScaledBitmap(square, 368, 368, true);
+        long epochSeconds = System.currentTimeMillis() / 1000L;
+        File outputFile = new File(getCacheDir(), "f_" + epochSeconds + ".jpg");
+        try (FileOutputStream out = new FileOutputStream(outputFile)) {
+            if (!scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)) {
+                throw new IllegalStateException("JPEG encoding failed.");
+            }
+            out.flush();
+        }
+        if (source != square) source.recycle();
+        if (scaled != square) square.recycle();
+        if (scaled != source) scaled.recycle();
+        trafficRecorder.record("FILE", "PHONE_LOCAL", "PHOTO_PREPARED", null, null, null, null,
+                "name=" + outputFile.getName() + ", bytes=" + outputFile.length() + ", dimensions=368x368");
+        append("Prepared " + outputFile.getName() + " (" + outputFile.length() + " bytes, 368x368 JPEG).");
+        return outputFile;
+    }
+
+    private void startPhotoTransfer(File file) {
+        if (!rcspConnected || file == null || !file.isFile()) {
+            setStatus("RCSP is not connected or the prepared photo is missing.");
+            return;
+        }
+        try {
+            FileOpImpl fileOp = FileOpImpl.instance(rcspController.getRcspOp());
+            List<SDCardBean> storages = fileOp.getOnlineStorage();
+            SDCardBean target = null;
+            if (storages != null) {
+                for (SDCardBean storage : storages) {
+                    if (storage != null && storage.isOnline() && storage.isFlash()) {
+                        target = storage;
+                        break;
+                    }
+                }
+                if (target == null) {
+                    for (SDCardBean storage : storages) {
+                        if (storage != null && storage.isOnline()) {
+                            target = storage;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (target == null) {
+                setStatus("E05 reported no online writable storage through JieLi FileOp.");
+                append("Online storage list: " + (storages == null ? "null" : storages.size()));
+                return;
+            }
+            BluetoothDevice usingDevice = rcspController.getUsingDevice();
+            if (usingDevice == null) {
+                setStatus("JieLi SDK has no active device selected.");
+                return;
+            }
+            CreateFileParam param = new CreateFileParam(usingDevice, file, target);
+            photoTransferActive = true;
+            refreshButtons();
+            trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_START",
+                    null, null, null, null, "file=" + file.getName() + ", size=" + file.length()
+                            + ", storage_type=" + target.getType() + ", storage_index=" + target.getIndex()
+                            + ", dev_handler=" + target.getDevHandler());
+            append("Starting photo upload to storage " + target.getName() + " (handler " + target.getDevHandler() + ").");
+            fileOp.createBigFile(param, new OnTaskStateListener() {
+                @Override public void onStart() {
+                    trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_STARTED",
+                            null, null, null, null, file.getName());
+                    runOnUiThread(() -> setStatus("Uploading photo to E05..."));
+                }
+                @Override public void onProgress(int progress) {
+                    trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_PROGRESS",
+                            null, null, null, progress, file.getName());
+                    runOnUiThread(() -> setStatus("Photo upload: " + progress + "%"));
+                }
+                @Override public void onStop() {
+                    trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_COMPLETE",
+                            null, null, null, null, file.getName());
+                    runOnUiThread(() -> {
+                        photoTransferActive = false;
+                        setStatus("Photo upload completed. Verify the image on the E05.");
+                        append("Photo upload task completed: " + file.getName());
+                        refreshButtons();
+                    });
+                }
+                @Override public void onCancel(int reason) {
+                    trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_CANCELLED",
+                            null, null, null, reason, file.getName());
+                    runOnUiThread(() -> {
+                        photoTransferActive = false;
+                        setStatus("Photo upload cancelled: " + reason);
+                        refreshButtons();
+                    });
+                }
+                @Override public void onError(int code, String message) {
+                    trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_ERROR",
+                            null, null, null, code, message);
+                    runOnUiThread(() -> {
+                        photoTransferActive = false;
+                        setStatus("Photo upload failed: " + code + " " + message);
+                        append("Photo upload failed: code=" + code + ", message=" + message);
+                        refreshButtons();
+                    });
+                }
+            });
+        } catch (Exception e) {
+            photoTransferActive = false;
+            setStatus("Photo upload could not start: " + e.getMessage());
+            append("Photo upload setup error: " + e);
+            refreshButtons();
+        }
     }
 
     private void buildUi() {
@@ -151,6 +397,8 @@ public class MainActivity extends Activity {
         usbExportButton = addButton(root, "7. Export USB files (.zip)");
         trafficToggleButton = addButton(root, "8. Stop traffic capture");
         trafficSaveButton = addButton(root, "9. Save traffic capture (.json)");
+        rcspConnectButton = addButton(root, "10. Connect using JieLi RCSP");
+        photoUploadButton = addButton(root, "11. Upload photo to E05");
         scanButton.setOnClickListener(v -> startScan());
         connectButton.setOnClickListener(v -> connectSelected());
         readButton.setOnClickListener(v -> readDeviceInformation());
@@ -160,6 +408,8 @@ public class MainActivity extends Activity {
         usbExportButton.setOnClickListener(v -> saveUsbExport());
         trafficToggleButton.setOnClickListener(v -> toggleTrafficCapture());
         trafficSaveButton.setOnClickListener(v -> saveTrafficCapture());
+        rcspConnectButton.setOnClickListener(v -> connectRcsp());
+        photoUploadButton.setOnClickListener(v -> choosePhoto());
         ScrollView scroll = new ScrollView(this);
         output = new TextView(this);
         output.setTextSize(13);
@@ -197,6 +447,11 @@ public class MainActivity extends Activity {
         usbExportButton.setEnabled(usbResult != null && !usbResult.files.isEmpty());
         trafficToggleButton.setText(trafficRecorder.isEnabled() ? "8. Stop traffic capture" : "8. Start traffic capture");
         trafficSaveButton.setEnabled(trafficRecorder.size() > 0);
+        if (rcspConnectButton != null) {
+            rcspConnectButton.setEnabled(selected != null && !rcspConnected);
+            rcspConnectButton.setText(rcspConnected ? "10. JieLi RCSP connected" : "10. Connect using JieLi RCSP");
+        }
+        if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive);
     }
 
     private boolean hasBluetoothPermissions() {
