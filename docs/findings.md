@@ -605,9 +605,13 @@ The retained ZRun 2.9.9 APK was inspected at the DEX method/code level. These ar
 
 ### Clean-app implementation added
 
-- The build now fetches pinned official JieLi RCSP SDK V4.2.0 and its decryption AAR from the official Jieli-Tech/Android-JL_Bluetooth repository at commit 6293873b641ffd8d461773873ecedef1a9d9038d.
-- The clean app has a separate JieLi RCSP connection path, records SDK log output and incoming BLE/SPP data callbacks, and includes a photo picker that normalizes still images to 368 × 368 JPEG before calling the official FileOpImpl.createBigFile API against online internal flash storage.
-- The new photo-upload path is not yet hardware-verified on E05. The original app embeds an older JieLi package namespace/version; the new app uses the official V4.2.0 API. Do not claim a successful E05 upload until a physical transfer is completed and the resulting file is verified on the badge.
-- GIF/video-dial upload and firmware OTA are still not implemented in the clean app. The E05-specific Qix A2D frame sequence and OTA server model/serial parameters remain to be ported and verified.
-- SDK log capture and received BLE notifications are recorded. Raw outgoing bytes emitted internally by the SDK are not yet independently proven to be fully captured; validate this before describing the JSON export as a complete bidirectional wire capture.
-
+- The build fetches pinned official JieLi RCSP SDK V4.2.0, its decryption AAR, and the official `jl_bt_ota` AAR from the JieLi repository at commit `6293873b641ffd8d461773873ecedef1a9d9038d`.
+- Still-photo upload is implemented through `FileOpImpl.createBigFile`, with the image normalized to 368 × 368 JPEG. It is not yet hardware-verified on E05.
+- GIF conversion and Qix A2D transfer are implemented. GIF frames are rendered to 368 × 368 JPEG at 12 fps, muxed into MJPEG AVI, prefixed with the 8-byte `0V` video header, and wrapped in the 27-byte Qix file header. The header includes the normalized background-support flag, big-endian payload length and CRC16-Modbus value.
+- The Qix A2D transfer implementation reproduces the recovered `0xC0` start, `0xC2` data, `0xC4` cancel commands and `0xC5` window, `0xC3` offset acknowledgement, and `0xC1` result responses. Outgoing frames are split into sequential 20-byte BLE writes and reassembled from notifications.
+- The retained APK's `assets/qxOtaConfig.json` is included as a fallback. The app attempts the original public config URL first, resolves `cur_serial` + `update_mode=1` to the last matching `new_serial`, and reproduces the ZRun 2.9.9 POST fields (`model`, `type=OTA`, `version`, `appversion=2.9.9`) at the original update endpoint.
+- A Qix bind request (`0x60`) and `0x61` response parser were added to obtain the adaptation serial and firmware identity used by the original app. The function-byte offset and bit-37 transport selection are provisional until compared with a real E05 response.
+- Firmware download and export are implemented. The HTTP recorder stores the config fetch, OTA check request/response, firmware URL, response metadata, byte count and SHA-256; it does not duplicate the binary firmware body into the JSON log.
+- Firmware flashing is confirmation-gated. If function bit 37 is set, the app uses the official JieLi OTA manager wired to the active RCSPController connection. Otherwise it uses the Qix A2D transfer state machine, after checking for the `BC AF` file header.
+- These paths compile, but hardware operation remains unverified. Confirm bind-response parsing, OTA model resolution, firmware package format, media upload results, and actual update completion on the physical E05 before treating the app as a proven replacement for ZRun.
+- Traffic capture records this app's GATT writes and notifications plus OTA HTTP transactions. It does not capture the separate ZRun app's traffic or raw Bluetooth link-layer frames.
