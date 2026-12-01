@@ -25,12 +25,12 @@ public final class OtaClient {
             "https://share-1304639232.cos.ap-shanghai.myqcloud.com/appconfig/qxOtaConfig.json";
     public static final String OTA_CHECK_URL = "https://www.zgntec.com/hy-cloud/app//upgrade";
     public static final String APP_VERSION = "2.9.9";
-    public static final String OTA_UPDATE_MODE = "1";
 
     private OtaClient() { }
 
     public static final class CheckResult {
         public final String resolvedModel;
+        public final boolean mappingApplied;
         public final String firmwareVersion;
         public final String requestJson;
         public final String responseJson;
@@ -42,11 +42,12 @@ public final class OtaClient {
         public final String upgradeSize;
         public final String upgradeContent;
 
-        CheckResult(String resolvedModel, String firmwareVersion, String requestJson,
+        CheckResult(String resolvedModel, boolean mappingApplied, String firmwareVersion, String requestJson,
                     String responseJson, String responseCode, String message,
                     String downloadAddress, String upgradeTitle, String upgradeVersion,
                     String upgradeSize, String upgradeContent) {
             this.resolvedModel = resolvedModel;
+            this.mappingApplied = mappingApplied;
             this.firmwareVersion = firmwareVersion;
             this.requestJson = requestJson;
             this.responseJson = responseJson;
@@ -85,11 +86,8 @@ public final class OtaClient {
                                             TrafficRecorder recorder) throws Exception {
         String normalizedVersion = normalizeVersion(currentFirmwareVersion);
         String configJson = fetchConfig(context, recorder);
-        String resolvedModel = resolveModel(configJson, serialNumber, OTA_UPDATE_MODE);
-        if (resolvedModel == null || resolvedModel.trim().isEmpty()) {
-            throw new IllegalStateException("No Qix OTA serial mapping exists for device serial "
-                    + Integer.toUnsignedString(serialNumber) + " and update mode " + OTA_UPDATE_MODE + ".");
-        }
+        ModelResolution resolution = resolveModel(configJson, serialNumber, normalizedVersion);
+        String resolvedModel = resolution.model;
 
         JSONObject request = new JSONObject();
         request.put("model", resolvedModel);
@@ -130,15 +128,17 @@ public final class OtaClient {
             }
             JSONObject root = new JSONObject(responseText);
             String code = root.optString("code", "");
-            String message = root.optString("msg", "");
+            String message = root.optString("msg", root.optString("message", ""));
             JSONObject body = root.optJSONObject("body");
             if (body == null) body = root.optJSONObject("data");
-            String download = body == null ? "" : body.optString("download_address", "");
-            String title = body == null ? "" : body.optString("upgrade_title", "");
-            String version = body == null ? "" : body.optString("upgrade_version", "");
-            String size = body == null ? "" : body.optString("upgrade_size", "");
-            String description = body == null ? "" : body.optString("upgrade_content", "");
-            return new CheckResult(resolvedModel, normalizedVersion, request.toString(),
+            if (body == null) body = root;
+            String download = body.optString("download_address",
+                    body.optString("firmware_address", body.optString("downloadAddress", "")));
+            String title = body.optString("upgrade_title", "");
+            String version = body.optString("upgrade_version", "");
+            String size = body.optString("upgrade_size", "");
+            String description = body.optString("upgrade_content", body.optString("upgradeContent", ""));
+            return new CheckResult(resolvedModel, resolution.mappingApplied, normalizedVersion, request.toString(),
                     responseText, code, message, download, title, version, size, description);
         } finally {
             if (connection != null) connection.disconnect();
@@ -230,36 +230,53 @@ public final class OtaClient {
         }
         try (InputStream input = context.getAssets().open("qxOtaConfig.json")) {
             return new String(readAll(input), StandardCharsets.UTF_8);
+        } catch (Exception assetError) {
+            if (recorder != null) recorder.record("OTA", "LOCAL", "OTA_CONFIG_ASSET_MISSING",
+                    null, null, null, null, assetError.getClass().getSimpleName() + ": " + assetError.getMessage());
+            // The clean app does not redistribute ZRun's asset. Continue with the unmodified
+            // device serial so the exact server response is still captured for analysis.
+            return "[]";
         }
     }
 
-    private static String resolveModel(String configJson, int serialNumber, String updateMode) throws Exception {
-        JSONArray configs = new JSONArray(configJson);
+    private static final class ModelResolution {
+        final String model;
+        final boolean mappingApplied;
+        ModelResolution(String model, boolean mappingApplied) {
+            this.model = model;
+            this.mappingApplied = mappingApplied;
+        }
+    }
+
+    private static ModelResolution resolveModel(String configJson, int serialNumber, String firmwareVersion)
+            throws Exception {
         String serial = Integer.toString(serialNumber);
-        String resolved = null;
+        String resolved = serial;
+        boolean matched = false;
+        JSONArray configs = new JSONArray(configJson);
         for (int i = 0; i < configs.length(); i++) {
             JSONObject item = configs.optJSONObject(i);
             if (item == null) continue;
-            if (serial.equals(item.optString("cur_serial", ""))
-                    && updateMode.equals(item.optString("update_mode", ""))) {
-                // ZRun iterates the complete list and retains the last matching newSerial.
-                resolved = item.optString("new_serial", resolved);
+            String currentSerial = item.optString("curSerial", item.optString("cur_serial", ""));
+            String mappedSerial = item.optString("newSerial", item.optString("new_serial", ""));
+            String mappedFirmware = item.optString("firmwareVersion",
+                    item.optString("firmware_version", ""));
+            if (serial.equals(currentSerial) && firmwareVersion.equals(mappedFirmware)
+                    && !mappedSerial.isEmpty()) {
+                // ZRun matches both serial and exact firmware version; the last match wins.
+                resolved = mappedSerial;
+                matched = true;
             }
         }
-        return resolved;
+        return new ModelResolution(resolved, matched);
     }
 
     private static String normalizeVersion(String version) {
-        if (version == null) throw new IllegalArgumentException("Device firmware version is missing.");
-        String[] parts = version.trim().split("\\.");
-        if (parts.length != 3) {
-            throw new IllegalArgumentException("ZRun requires a three-part firmware version; device reported '"
-                    + version + "'.");
+        if (version == null || version.trim().isEmpty()) {
+            throw new IllegalArgumentException("Device firmware version is missing.");
         }
-        for (String part : parts) {
-            if (part.trim().isEmpty()) throw new IllegalArgumentException("Invalid firmware version: " + version);
-        }
-        return parts[0].trim() + "." + parts[1].trim() + "." + parts[2].trim();
+        // Preserve the vendor's full version string. E05 reports may contain four components.
+        return version.trim();
     }
 
     private static byte[] readAll(InputStream input) throws Exception {
