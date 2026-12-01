@@ -6,6 +6,16 @@
 - Inspect declared permissions and fail if advertising identifiers, SMS, contacts, call logs, phone state, or overlay permissions appear.
 - Inspect the compiled DEX for known AdMob, Umeng, ByteDance OpenAds, and advertising endpoint signatures.
 
+## Latest automated build
+
+- Workflow: [GitHub Actions run 46694100727](https://github.com/crashoveride720/E05-Badge-firmware-investigation/actions/runs/46694100727)
+- Commit: `67859ce60e12d2124fae73c47fe82a70a4bce603`
+- Result: successful APK build and permission-surface checks.
+- Package: `org.e05.diagnostic`, version `1.1.0`, versionCode `2`.
+- APK size: 1,725,313 bytes.
+- APK SHA-256: `b115841eedf2b268fa2c24efada677a56d59a1f0264de7da4f5fc835a0f85cd4`.
+- The APK is a debuggable build. Hardware tests are still required.
+
 ## Device checks required
 1. Install on Android 17.
 2. Grant Bluetooth Scan and Connect when prompted.
