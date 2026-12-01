@@ -7,6 +7,12 @@ on:
     paths:
       - "e05-clean-tool/**"
       - ".github/workflows/build-e05-clean-tool.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "e05-clean-tool/**"
+      - ".github/workflows/build-e05-clean-tool.yml"
   workflow_dispatch:
 
 permissions:
