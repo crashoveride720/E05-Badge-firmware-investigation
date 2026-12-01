@@ -19,19 +19,21 @@ jobs:
       - name: Checkout investigation
         uses: actions/checkout@v4
 
+      - name: Set up Android SDK Build Tools
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android Build Tools 35.0.0
+        run: |
+          set -euo pipefail
+          sdkmanager "build-tools;35.0.0"
+          echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -h
+
       - name: Install Android APK tooling
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y apksigner aapt unzip
-          # Ubuntu's zipalign package lacks the -P option. Install Google's Build Tools 35.0.0.
-          curl --fail --location --retry 3 https://dl.google.com/android/repository/build-tools_r35.0.0-linux.zip --output "$RUNNER_TEMP/build-tools.zip"
-          mkdir -p "$RUNNER_TEMP/android-build-tools"
-          unzip -q "$RUNNER_TEMP/build-tools.zip" -d "$RUNNER_TEMP/android-build-tools"
-          ZIPALIGN_PATH="$(find "$RUNNER_TEMP/android-build-tools" -type f -name zipalign -print -quit)"
-          test -n "$ZIPALIGN_PATH"
-          chmod +x "$ZIPALIGN_PATH"
-          echo "$(dirname "$ZIPALIGN_PATH")" >> "$GITHUB_PATH"
+          sudo apt-get install -y apksigner aapt
           sudo curl --fail --location --retry 3 \
             https://github.com/iBotPeaches/Apktool/releases/download/v2.12.1/apktool_2.12.1.jar \
             --output /usr/local/lib/apktool.jar
