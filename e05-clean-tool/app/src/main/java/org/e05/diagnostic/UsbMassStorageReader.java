@@ -158,7 +158,7 @@ public final class UsbMassStorageReader {
     private static long u32(byte[] b, int o) {
         return ((long)b[o]&255) | (((long)b[o+1]&255)<<8) | (((long)b[o+2]&255)<<16) | (((long)b[o+3]&255)<<24);
     }
-    private static int u16(byte[] b, int o) { return (b[o]&255) | ((b[o+1]&255)<<8); }
+    private static int u16(byte[] b, int o) { return (b[o]&255) | ((b[o+1]&255)<<8); }\n    private static long u32be(byte[] b, int o) { return (((long)b[o]&255)<<24) | (((long)b[o+1]&255)<<16) | (((long)b[o+2]&255)<<8) | ((long)b[o+3]&255); }
     private static String hex(byte[] b) {
         StringBuilder s=new StringBuilder(); for(byte v:b) s.append(String.format(Locale.US,"%02x",v&255)); return s.toString();
     }
