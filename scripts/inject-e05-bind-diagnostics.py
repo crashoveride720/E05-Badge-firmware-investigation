@@ -35,15 +35,16 @@ if not directive:
     raise SystemExit("Could not find .locals/.registers directive; refusing unsafe register allocation")
 
 kind, count = directive.group(1), int(directive.group(2))
-if kind == "locals" and count < 2:
-    raise SystemExit("Method has fewer than two local registers; refusing unsafe scratch-register use")
+if kind == "locals" and count < 3:
+    raise SystemExit("Method has fewer than three local registers; refusing unsafe scratch-register use")
 
 # Use the method's existing v0/v1 scratch registers before its original instructions.
 # Do not increase .locals/.registers: this preserves parameter aliases and avoids
 # shifting high register operands in the original method.
 hook = (
     '\n    const-string v0, "E05DIAG_BIND_RX"\n'
-    '    invoke-static {p0}, Ljava/util/Arrays;->toString([B)Ljava/lang/String;\n'
+    '    move-object/from16 v2, p0\n'
+    '    invoke-static {v2}, Ljava/util/Arrays;->toString([B)Ljava/lang/String;\n'
     '    move-result-object v1\n'
     '    invoke-static {v0, v1}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I\n'
     '    move-result v0\n'
