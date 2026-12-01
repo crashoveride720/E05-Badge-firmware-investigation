@@ -12,6 +12,7 @@ A documented, evidence-led investigation to identify and obtain the firmware ima
 - The JSON keys are `model`, `type`, `version`, and `appversion`; `type` is `OTA` and this APK sends `appversion` as `2.9.9`.
 - The app's actual E05 model/adaptation value is still unresolved. The manual test's `model=E05` is provisional.
 - The user's test of the double-slash route received an explicit illegal-request response. No firmware URL has been returned.
+- USB exposes a 1.51 MiB Jieli `BR35 UDISK` media volume. It disconnects when the screen sleeps; the read-only file copy contained user-uploaded display media, not firmware. See [USB observations](docs/usb-storage-observations.md).
 
 ## Tested ZRun APK
 
@@ -24,6 +25,7 @@ The APK contains the ZRun Android app, six DEX code files, native audio/video an
 - `docs/device-and-app-inventory.md` — device, app, and source inventory.
 - `docs/findings.md` — confirmed findings, hypotheses, and unknowns.
 - `docs/timeline.md` — chronological investigation history.
+- `docs/usb-storage-observations.md` — USB enumeration, screen-sleep correlation, snoop result, and read-only volume contents.
 - `tests/http-test-log.md` — requests actually run and observed responses.
 - `tests/test-matrix.md` — next tests, with prerequisites and expected interpretation.
 - `evidence/README.md` — evidence provenance and artifact handling.
