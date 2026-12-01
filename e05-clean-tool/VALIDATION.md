@@ -8,13 +8,14 @@
 
 ## Latest automated build
 
-- Workflow: [GitHub Actions run 46694100727](https://github.com/crashoveride720/E05-Badge-firmware-investigation/actions/runs/46694100727)
-- Commit: `67859ce60e12d2124fae73c47fe82a70a4bce603`
-- Result: successful APK build and permission-surface checks.
-- Package: `org.e05.diagnostic`, version `1.1.0`, versionCode `2`.
+- Workflow: [GitHub Actions run 46696446203 (run 87)](https://github.com/crashoveride720/E05-Badge-firmware-investigation/actions/runs/46696446203)
+- Commit: `0bcdbcce00cf3e43e4c0589b1df09d587a6f8cb8`
+- Result: successful APK build and clean permission-surface checks.
+- APK package: `org.e05.diagnostic`, version `1.1.0`.
 - APK size: 1,725,313 bytes.
-- APK SHA-256: `b115841eedf2b268fa2c24efada677a56d59a1f0264de7da4f5fc835a0f85cd4`.
+- APK SHA-256: `ef4e82d9772102a59ab6afb5ea075c1c899a77a770482657ad8ab8ccedd24096`.
 - The APK is a debuggable build. Hardware tests are still required.
+- This build contains OTA check/download and capture, but firmware flashing is intentionally disabled.
 
 ## Device checks required
 1. Install on Android 17.
