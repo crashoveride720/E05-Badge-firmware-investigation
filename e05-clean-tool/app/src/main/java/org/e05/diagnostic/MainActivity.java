@@ -110,7 +110,7 @@ public class MainActivity extends Activity {
     private UsbMassStorageReader.Result usbResult;
     private Button usbInspectButton, usbExportButton;
     private Button trafficToggleButton, trafficSaveButton;
-    private Button rcspConnectButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton, videoUploadButton, bindButton;
+    private Button rcspConnectButton, storageManagerButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton, videoUploadButton, bindButton;
     private Button otaCheckButton, firmwareDownloadButton, firmwareExportButton, firmwareUpdateButton;
     private int a2dSequence;
     private int videoDialWidth;
@@ -135,6 +135,7 @@ public class MainActivity extends Activity {
     private final Queue<byte[]> a2dWriteQueue = new ArrayDeque<>();
     private boolean a2dWriteQueueActive;
     private RCSPController rcspController;
+    private SDCardBean selectedStorage;
     private boolean rcspConnected;
     private boolean photoTransferActive;
     private boolean photoPreparationActive;
@@ -1050,6 +1051,58 @@ public class MainActivity extends Activity {
         refreshButtons();
     }
 
+
+    private void showStorageManager() {
+        if (!rcspConnected || rcspController == null) {
+            setStatus("Connect through JieLi RCSP before viewing E05 storage.");
+            return;
+        }
+        try {
+            FileOpImpl fileOp = FileOpImpl.instance(rcspController.getRcspOp());
+            List<SDCardBean> storages = fileOp.getOnlineStorage();
+            if (storages == null || storages.isEmpty()) {
+                setStatus("JieLi returned no storage entries.");
+                append("Storage inventory: empty or unavailable.");
+                trafficRecorder.record("RCSP_STORAGE", "BADGE_TO_PHONE", "STORAGE_LIST_EMPTY",
+                        null, null, null, null, "getOnlineStorage returned no entries");
+                return;
+            }
+            List<SDCardBean> available = new ArrayList<>();
+            List<String> labels = new ArrayList<>();
+            for (SDCardBean storage : storages) {
+                if (storage == null) continue;
+                available.add(storage);
+                String label = storage.getName() + " | " + (storage.isOnline() ? "online" : "offline")
+                        + " | " + (storage.isFlash() ? "internal flash" : "removable/other")
+                        + " | handler " + storage.getDevHandler();
+                labels.add(label);
+                trafficRecorder.record("RCSP_STORAGE", "BADGE_TO_PHONE", "STORAGE_ENTRY",
+                        null, null, null, null, label);
+            }
+            if (available.isEmpty()) {
+                setStatus("No usable storage entries were returned.");
+                return;
+            }
+            String[] options = labels.toArray(new String[0]);
+            new AlertDialog.Builder(this)
+                    .setTitle("E05 storage — select upload destination")
+                    .setItems(options, (dialog, which) -> {
+                        selectedStorage = available.get(which);
+                        append("Selected E05 storage destination: " + options[which]);
+                        trafficRecorder.record("RCSP_STORAGE", "LOCAL", "STORAGE_SELECTED",
+                                null, null, null, null, options[which]);
+                        setStatus("Upload destination: " + selectedStorage.getName());
+                    })
+                    .setNegativeButton("Close", null)
+                    .show();
+            append("E05 storage inventory returned " + available.size() + " entr" + (available.size() == 1 ? "y." : "ies."));
+            setStatus("Storage inventory loaded. Select the destination for uploads.");
+        } catch (RuntimeException | LinkageError e) {
+            CrashDiagnostics.log("RCSP_STORAGE_FAILURE", "Unable to query online storage", e);
+            setStatus("Storage query failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
     private void startPhotoTransfer(File file) {
         if (!rcspConnected || file == null || !file.isFile()) {
             failPhotoQueue("RCSP is not connected or a prepared photo is missing.");
@@ -1058,7 +1111,7 @@ public class MainActivity extends Activity {
         try {
             FileOpImpl fileOp = FileOpImpl.instance(rcspController.getRcspOp());
             List<SDCardBean> storages = fileOp.getOnlineStorage();
-            SDCardBean target = null;
+            SDCardBean target = selectedStorage != null && selectedStorage.isOnline() ? selectedStorage : null;
             if (storages != null) {
                 for (SDCardBean storage : storages) {
                     if (storage != null && storage.isOnline() && storage.isFlash()) {
@@ -1221,17 +1274,18 @@ public class MainActivity extends Activity {
         trafficToggleButton = addButton(root, "8. Start traffic capture");
         trafficSaveButton = addButton(root, "9. Save traffic capture (.json)");
         rcspConnectButton = addButton(root, "10. Connect using JieLi RCSP");
-        diagnosticsExportButton = addButton(root, "21. Export diagnostic log (.txt)");
-        photoUploadButton = addButton(root, "11. Upload photo(s) to E05");
-        a2dProbeButton = addButton(root, "12. Query E05 display size (A2D)");
-        videoInfoButton = addButton(root, "13. Query video-dial capabilities");
-        gifUploadButton = addButton(root, "14. Upload animated GIF to E05");
-        videoUploadButton = addButton(root, "15. Upload video file to E05");
-        bindButton = addButton(root, "16. Read E05 identity (bind request)");
-        otaCheckButton = addButton(root, "17. Check for firmware update");
-        firmwareDownloadButton = addButton(root, "18. Download firmware package");
-        firmwareExportButton = addButton(root, "19. Export downloaded firmware package");
-        firmwareUpdateButton = addButton(root, "20. Firmware flashing disabled (validation pending)");
+        storageManagerButton = addButton(root, "11. View E05 storage");
+        diagnosticsExportButton = addButton(root, "22. Export diagnostic log (.txt)");
+        photoUploadButton = addButton(root, "12. Upload photo(s) to E05");
+        a2dProbeButton = addButton(root, "13. Query E05 display size (A2D)");
+        videoInfoButton = addButton(root, "14. Query video-dial capabilities");
+        gifUploadButton = addButton(root, "15. Upload animated GIF to E05");
+        videoUploadButton = addButton(root, "16. Upload video file to E05");
+        bindButton = addButton(root, "17. Read E05 identity (bind request)");
+        otaCheckButton = addButton(root, "18. Check for firmware update");
+        firmwareDownloadButton = addButton(root, "19. Download firmware package");
+        firmwareExportButton = addButton(root, "20. Export downloaded firmware package");
+        firmwareUpdateButton = addButton(root, "21. Firmware flashing disabled (validation pending)");
         scanButton.setOnClickListener(v -> startScan());
         connectButton.setOnClickListener(v -> connectSelected());
         readButton.setOnClickListener(v -> readDeviceInformation());
@@ -1242,6 +1296,7 @@ public class MainActivity extends Activity {
         trafficToggleButton.setOnClickListener(v -> toggleTrafficCapture());
         trafficSaveButton.setOnClickListener(v -> saveTrafficCapture());
         rcspConnectButton.setOnClickListener(v -> connectRcsp());
+        storageManagerButton.setOnClickListener(v -> showStorageManager());
         diagnosticsExportButton.setOnClickListener(v -> exportDiagnostics());
         photoUploadButton.setOnClickListener(v -> choosePhoto());
         a2dProbeButton.setOnClickListener(v -> queryPictureSize());
@@ -1296,6 +1351,7 @@ public class MainActivity extends Activity {
                     : (rcspConnecting ? "10. Connecting to E05..." : "10. Connect using JieLi RCSP"));
         }
         if (diagnosticsExportButton != null) diagnosticsExportButton.setEnabled(true);
+        if (storageManagerButton != null) storageManagerButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive);
         if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive
                 && !photoPreparationActive && !gifTransferActive && !firmwareUpdateActive);
         if (a2dProbeButton != null) a2dProbeButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive && !firmwareUpdateActive);
