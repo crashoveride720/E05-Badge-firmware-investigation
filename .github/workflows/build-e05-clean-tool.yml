@@ -73,18 +73,52 @@ jobs:
           zipalign -c -P 16 -v 4 output/E05-Diagnostic-Clean.apk
           sha256sum output/E05-Diagnostic-Clean.apk | tee output/SHA256SUMS.txt
 
-      - name: Verify clean permission surface
+      - name: Verify privacy and security surface
         run: |
           set -euo pipefail
-          if grep -E "READ_SMS|RECEIVE_SMS|READ_CONTACTS|READ_CALL_LOG|ANSWER_PHONE_CALLS|READ_PHONE_STATE|READ_PHONE_NUMBERS|SYSTEM_ALERT_WINDOW|AD_ID|ACCESS_ADSERVICES" output/permissions.txt; then
-            echo "Unexpected sensitive, advertising, or tracking permission found."
+          apk="output/E05-Diagnostic-Clean.apk"
+
+          # File access is through Android's Storage Access Framework; broad storage and unrelated
+          # sensitive permissions are not part of this utility.
+          if grep -E "READ_SMS|RECEIVE_SMS|SEND_SMS|READ_CONTACTS|WRITE_CONTACTS|READ_CALL_LOG|WRITE_CALL_LOG|ANSWER_PHONE_CALLS|READ_PHONE_STATE|READ_PHONE_NUMBERS|SYSTEM_ALERT_WINDOW|AD_ID|ACCESS_ADSERVICES|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|ACCESS_BACKGROUND_LOCATION|RECORD_AUDIO|CAMERA" output/permissions.txt; then
+            echo "Unexpected sensitive, advertising, or broad-storage permission found."
             exit 1
           fi
-          if unzip -p output/E05-Diagnostic-Clean.apk classes.dex | strings | grep -Ei "com\\.google\\.android\\.gms\\.ads|com\\.umeng|com\\.bytedance\\.sdk\\.openadsdk|doubleclick\\.net|umeng\\.com"; then
-            echo "Unexpected advertising or analytics SDK signature found."
+
+          # Scan every DEX, not only classes.dex, for known ad/analytics/tracking SDK signatures.
+          dex_list="$(unzip -Z1 "$apk" | grep -E '^classes([0-9]+)?\\.dex
+      - name: Upload APK and build evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: e05-clean-diagnostic-apk
+          path: |
+            output/E05-Diagnostic-Clean.apk
+            output/package-info.txt
+            output/permissions.txt
+            output/SHA256SUMS.txt
+            output-sdk-sha256.txt
+          if-no-files-found: error
+          retention-days: 30
+ || true)"
+          test -n "$dex_list"
+          while IFS= read -r dex; do
+            if unzip -p "$apk" "$dex" | strings -a | grep -Eiq 'com\\.google\\.android\\.gms\\.ads|com\\.umeng|com\\.bytedance\\.sdk\\.openadsdk|doubleclick\\.net|umeng\\.com|appsflyer|adjust\\.com|firebase[./]analytics|com\\.facebook\\.appevents|oaid'; then
+              echo "Unexpected ad/analytics/tracking signature found in $dex."
+              exit 1
+            fi
+          done <<< "$dex_list"
+
+          # No cleartext HTTP. The only declared network permission is needed for user-triggered
+          # OTA configuration/check/download; the app does not upload diagnostic logs.
+          if ! grep -q "android.permission.INTERNET" output/permissions.txt; then
+            echo "Expected INTERNET permission for manual OTA functions is missing."
             exit 1
           fi
-          echo "No targeted ad/analytics SDK or unnecessary sensitive permission signatures found."
+          if grep -q "application-debuggable" output/package-info.txt; then
+            echo "Debuggable APK is not acceptable for phone installation."
+            exit 1
+          fi
+          echo "Privacy checks passed: no targeted ad/tracker SDKs or unrelated sensitive permissions."
 
       - name: Upload APK and build evidence
         uses: actions/upload-artifact@v4
