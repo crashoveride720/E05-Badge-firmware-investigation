@@ -1,5 +1,7 @@
 package org.e05.diagnostic;
 
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Build;
@@ -13,6 +15,7 @@ import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 /** Small, app-private persistent diagnostic log. No network or analytics. */
@@ -34,6 +37,37 @@ public final class CrashDiagnostics {
         });
         log("LIFECYCLE", "Crash diagnostics installed; app=" + appContext.getPackageName()
                 + ", sdk=" + Build.VERSION.SDK_INT + ", device=" + Build.MANUFACTURER + " " + Build.MODEL, null);
+        recordPreviousExits(appContext);
+    }
+
+    private static void recordPreviousExits(Context context) {
+        if (Build.VERSION.SDK_INT < 30) return;
+        try {
+            ActivityManager manager = context.getSystemService(ActivityManager.class);
+            if (manager == null) return;
+            List<ApplicationExitInfo> exits = manager.getHistoricalProcessExitReasons(context.getPackageName(), 0, 10);
+            for (ApplicationExitInfo exit : exits) {
+                boolean traceAvailable = false;
+                try {
+                    java.io.InputStream trace = exit.getTraceInputStream();
+                    if (trace != null) {
+                        traceAvailable = true;
+                        trace.close();
+                    }
+                } catch (Exception ignored) { }
+                log("PREVIOUS_PROCESS_EXIT", "timestamp=" + exit.getTimestamp()
+                        + ", pid=" + exit.getPid()
+                        + ", reason=" + exit.getReason()
+                        + ", status=" + exit.getStatus()
+                        + ", importance=" + exit.getImportance()
+                        + ", pss=" + exit.getPss()
+                        + ", rss=" + exit.getRss()
+                        + ", description=" + exit.getDescription()
+                        + ", traceAvailable=" + traceAvailable);
+            }
+        } catch (RuntimeException e) {
+            log("PREVIOUS_PROCESS_EXIT", "Could not query Android process-exit history", e);
+        }
     }
 
     public static void log(String category, String message) {
