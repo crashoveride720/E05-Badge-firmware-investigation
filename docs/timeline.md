@@ -51,3 +51,15 @@ Trace the available APK's final request builder and model/adaptation resolver at
 ## Corrected capture status
 
 The bug report **does contain** a usable HCI capture, and extraction is solved. The remaining problem is that this particular capture contains SMP/security-channel traffic but no ATT/GATT application data. Do not repeat the same Nobita socket test or treat this capture as a GATT payload capture.
+
+
+## 2026-12-01 — E05 Utility 1.3.3 physical RCSP and file-transfer validation
+
+1. E05 Utility 1.3.2 diagnostics showed JieLi connection startup failing because `androidx.core.app.ActivityCompat` was missing at runtime. The failure occurred in the SDK permission-check path; it was not evidence of an E05 radio fault.
+2. Added explicit `androidx.core:core:1.15.0`, bumped the app to 1.3.3 (versionCode 8), and completed a successful GitHub Actions build. The APK inspection confirmed the ActivityCompat class in compiled DEX.
+3. The subsequent physical E05 session reached `rcspConnected=true`; JieLi SDK traffic reported `isDeviceAuthPass : true`.
+4. The capture showed a successful badge-to-phone large-file read, including a resolved JPEG filename and a successful transfer-stop callback (approximately 9.466 seconds).
+5. The capture showed a successful phone-to-badge JPEG upload: 28,969 bytes to `SD Card 1`, storage index 2, negotiated transfer MTU 490, package CRC16 enabled, and successful completion (approximately 5.064 seconds).
+6. The separate SDK traffic capture contained approximately 5,927 events. It is evidence for the RCSP session and transfer operations; the Android bug report is not a substitute for this traffic capture.
+7. Inspected `E05-bugreport(3).zip` (dumpstate 2026-12-01 15:30:04). Android records PID 21316 exiting at 15:19:31.580 with `EXIT_SELF`, status 0, description `stop org.e05.diagnostic due to SPEG`. The SPEG section records a successful event for the package at 15:19:31.597. This is not a Java exception or proof of an RCSP crash.
+8. Updated README and implementation roadmap. The immediate engineering priority is the RCSP file browser and robust read/export workflow. JPEG upload is proven for one sample; GIF/video compatibility and OTA remain unverified. Firmware flashing remains disabled.
