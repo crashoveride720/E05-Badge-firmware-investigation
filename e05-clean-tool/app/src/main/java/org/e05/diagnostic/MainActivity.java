@@ -934,9 +934,63 @@ public class MainActivity extends Activity {
         return outputFile;
     }
 
+    private void prepareAndQueuePhotos(List<Uri> uris) {
+        if (uris == null || uris.isEmpty()) return;
+        pendingPhotoUploads.clear();
+        photoUploadTotal = uris.size();
+        photoUploadDone = 0;
+        photoPreparationActive = true;
+        refreshButtons();
+        setStatus("Preparing " + photoUploadTotal + " selected image(s)...");
+        new Thread(() -> {
+            List<File> prepared = new ArrayList<>();
+            try {
+                for (Uri uri : uris) prepared.add(normalizePhoto(uri));
+                runOnUiThread(() -> {
+                    photoPreparationActive = false;
+                    pendingPhotoUploads.addAll(prepared);
+                    append("Prepared " + prepared.size() + " image(s). Uploading sequentially to avoid overlapping RCSP transfers.");
+                    startNextPhotoTransfer();
+                });
+            } catch (Exception e) {
+                for (File file : prepared) try { file.delete(); } catch (Exception ignored) { }
+                runOnUiThread(() -> {
+                    photoPreparationActive = false;
+                    pendingPhotoUploads.clear();
+                    setStatus("Photo preparation failed: " + e.getMessage());
+                    append("Photo preparation failed: " + e);
+                    refreshButtons();
+                });
+            }
+        }, "E05-Photo-Prepare").start();
+    }
+
+    private void startNextPhotoTransfer() {
+        File next = pendingPhotoUploads.poll();
+        if (next == null) {
+            photoTransferActive = false;
+            photoPreparationActive = false;
+            setStatus("Photo batch complete: " + photoUploadDone + "/" + photoUploadTotal + " uploaded.");
+            append("Photo batch complete: " + photoUploadDone + "/" + photoUploadTotal + ".");
+            refreshButtons();
+            return;
+        }
+        setStatus("Uploading photo " + (photoUploadDone + 1) + " of " + photoUploadTotal + "...");
+        startPhotoTransfer(next);
+    }
+
+    private void failPhotoQueue(String message) {
+        pendingPhotoUploads.clear();
+        photoTransferActive = false;
+        photoPreparationActive = false;
+        setStatus(message);
+        append(message);
+        refreshButtons();
+    }
+
     private void startPhotoTransfer(File file) {
         if (!rcspConnected || file == null || !file.isFile()) {
-            setStatus("RCSP is not connected or the prepared photo is missing.");
+            failPhotoQueue("RCSP is not connected or a prepared photo is missing.");
             return;
         }
         try {
@@ -960,13 +1014,13 @@ public class MainActivity extends Activity {
                 }
             }
             if (target == null) {
-                setStatus("E05 reported no online writable storage through JieLi FileOp.");
+                failPhotoQueue("E05 reported no online writable storage through JieLi FileOp.");
                 append("Online storage list: " + (storages == null ? "null" : storages.size()));
                 return;
             }
             BluetoothDevice usingDevice = rcspController.getUsingDevice();
             if (usingDevice == null) {
-                setStatus("JieLi SDK has no active device selected.");
+                failPhotoQueue("JieLi SDK has no active device selected.");
                 return;
             }
             CreateFileParam param = new CreateFileParam(usingDevice, file, target);
@@ -994,36 +1048,30 @@ public class MainActivity extends Activity {
                             null, null, null, null, file.getName());
                     runOnUiThread(() -> {
                         photoTransferActive = false;
-                        setStatus("Photo upload completed. Verify the image on the E05.");
-                        append("Photo upload task completed: " + file.getName());
-                        refreshButtons();
+                        photoUploadDone++;
+                        append("Photo upload task completed: " + file.getName()
+                                + " (" + photoUploadDone + "/" + photoUploadTotal + ").");
+                        startNextPhotoTransfer();
                     });
                 }
                 @Override public void onCancel(int reason) {
                     trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_CANCELLED",
                             null, null, null, reason, file.getName());
                     runOnUiThread(() -> {
-                        photoTransferActive = false;
-                        setStatus("Photo upload cancelled: " + reason);
-                        refreshButtons();
+                        failPhotoQueue("Photo upload cancelled: " + reason);
                     });
                 }
                 @Override public void onError(int code, String message) {
                     trafficRecorder.record("RCSP_FILE_TRANSFER", "PHONE_TO_BADGE", "UPLOAD_ERROR",
                             null, null, null, code, message);
                     runOnUiThread(() -> {
-                        photoTransferActive = false;
-                        setStatus("Photo upload failed: " + code + " " + message);
-                        append("Photo upload failed: code=" + code + ", message=" + message);
-                        refreshButtons();
+                        failPhotoQueue("Photo upload failed: " + code + " " + message);
                     });
                 }
             });
         } catch (Exception e) {
-            photoTransferActive = false;
-            setStatus("Photo upload could not start: " + e.getMessage());
+            failPhotoQueue("Photo upload could not start: " + e.getMessage());
             append("Photo upload setup error: " + e);
-            refreshButtons();
         }
     }
 
