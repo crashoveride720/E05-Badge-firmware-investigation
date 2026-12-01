@@ -37,6 +37,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.Button;
+import android.widget.ArrayAdapter;
+import android.widget.ListView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -53,6 +55,10 @@ import com.jieli.bluetooth.interfaces.rcsp.callback.BTRcspEventCallback;
 import com.jieli.bluetooth.interfaces.rcsp.callback.OnTaskStateListener;
 import com.jieli.bluetooth.utils.JL_Log;
 import com.jieli.filebrowse.bean.SDCardBean;
+import com.jieli.filebrowse.bean.FileStruct;
+import com.jieli.filebrowse.bean.Folder;
+import com.jieli.filebrowse.FileBrowseManager;
+import com.jieli.filebrowse.interfaces.FileObserver;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -111,7 +117,7 @@ public class MainActivity extends Activity {
     private UsbMassStorageReader.Result usbResult;
     private Button usbInspectButton, usbExportButton;
     private Button trafficToggleButton, trafficSaveButton;
-    private Button rcspConnectButton, storageManagerButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton, videoUploadButton, bindButton;
+    private Button rcspConnectButton, storageManagerButton, browseFilesButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton, videoUploadButton, bindButton;
     private Button otaCheckButton, firmwareDownloadButton, firmwareExportButton, firmwareUpdateButton;
     private int a2dSequence;
     private int videoDialWidth;
@@ -137,6 +143,12 @@ public class MainActivity extends Activity {
     private boolean a2dWriteQueueActive;
     private RCSPController rcspController;
     private SDCardBean selectedStorage;
+    private FileBrowseManager fileBrowseManager;
+    private AlertDialog fileBrowserDialog;
+    private ArrayAdapter<String> fileBrowserAdapter;
+    private final Map<String, FileStruct> remoteFileByLabel = new LinkedHashMap<>();
+    private SDCardBean browsingStorage;
+
     private boolean rcspConnected;
     private boolean photoTransferActive;
     private boolean photoPreparationActive;
@@ -1104,6 +1116,126 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    // Directory listing follows the pinned JieLi RCSP SDK V4.2.0 API.
+    private final FileObserver e05FileObserver = new FileObserver() {
+        @Override public void onFileReceiver(List<FileStruct> files) {
+            runOnUiThread(() -> {
+                if (files == null || fileBrowserAdapter == null) return;
+                for (FileStruct file : files) {
+                    if (file == null) continue;
+                    String label = (file.isFile() ? "[FILE] " : "[DIR] ") + file.getName();
+                    remoteFileByLabel.put(label, file);
+                    fileBrowserAdapter.add(label);
+                }
+                append("E05 directory returned " + files.size() + " entries.");
+            });
+        }
+        @Override public void onFileReadStop(boolean isEnd) {
+            runOnUiThread(() -> setStatus(isEnd ? "Directory listing complete." : "Directory page loaded."));
+        }
+        @Override public void onFileReadStart() { runOnUiThread(() -> setStatus("Reading E05 directory...")); }
+        @Override public void onFileReadFailed(int reason) {
+            runOnUiThread(() -> { setStatus("E05 directory read failed: " + reason); append("FileBrowseManager error: " + reason); });
+        }
+        @Override public void onSdCardStatusChange(List<SDCardBean> cards) {
+            runOnUiThread(() -> append("E05 storage status changed."));
+        }
+        @Override public void OnFlayCallback(boolean success) { }
+    };
+
+    private void chooseStorageForBrowsing() {
+        if (!rcspConnected || rcspController == null) {
+            setStatus("Connect using JieLi RCSP before browsing files.");
+            return;
+        }
+        try {
+            FileOpImpl op = FileOpImpl.instance(rcspController.getRcspOp());
+            List<SDCardBean> online = op.getOnlineStorage();
+            List<SDCardBean> choices = new ArrayList<>();
+            List<String> labels = new ArrayList<>();
+            if (online != null) for (SDCardBean card : online) {
+                if (card != null && card.isOnline()) {
+                    choices.add(card);
+                    labels.add(card.getName() + " — handler " + card.getDevHandler());
+                }
+            }
+            if (choices.isEmpty()) { setStatus("The E05 reported no online storage."); return; }
+            new AlertDialog.Builder(this).setTitle("Select E05 storage")
+                    .setItems(labels.toArray(new String[0]), (d, which) -> openRemoteBrowser(choices.get(which)))
+                    .setNegativeButton("Cancel", null).show();
+        } catch (Exception e) { setStatus("Cannot enumerate E05 storage: " + e.getMessage()); }
+    }
+
+    private void openRemoteBrowser(SDCardBean storage) {
+        try {
+            FileOpImpl op = FileOpImpl.instance(rcspController.getRcspOp());
+            fileBrowseManager = FileBrowseManager.getInstance();
+            browsingStorage = storage;
+            remoteFileByLabel.clear();
+            LinearLayout content = new LinearLayout(this);
+            content.setOrientation(LinearLayout.VERTICAL);
+            TextView path = new TextView(this);
+            path.setPadding(16, 12, 16, 12);
+            path.setText(storage.getName() + " /");
+            content.addView(path);
+            ListView list = new ListView(this);
+            fileBrowserAdapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, new ArrayList<>());
+            list.setAdapter(fileBrowserAdapter);
+            content.addView(list, new LinearLayout.LayoutParams(-1, (int)(420 * getResources().getDisplayMetrics().density)));
+            fileBrowserDialog = new AlertDialog.Builder(this).setTitle("E05 file browser")
+                    .setView(content).setNegativeButton("Close", null)
+                    .setNeutralButton("Back", (d, w) -> {
+                        if (fileBrowseManager != null && browsingStorage != null) {
+                            int result = fileBrowseManager.backBrowse(browsingStorage, true);
+                            append("Back navigation result: " + result);
+                        }
+                    }).create();
+            list.setOnItemClickListener((parent, view, position, id) -> {
+                String label = fileBrowserAdapter.getItem(position);
+                FileStruct item = remoteFileByLabel.get(label);
+                if (item == null) return;
+                if (!item.isFile()) {
+                    int result = fileBrowseManager.appenBrowse(item, browsingStorage);
+                    append("Entered folder " + item.getName() + " (result " + result + ").");
+                    if (result == 0) { remoteFileByLabel.clear(); fileBrowserAdapter.clear(); }
+                } else showRemoteFileDetails(item);
+            });
+            fileBrowseManager.addFileObserver(e05FileObserver);
+            Folder current = op.getCurrentFolder(storage);
+            if (current == null) {
+                setStatus("The SDK has no current folder for this storage.");
+                append("Browse initialization stopped: getCurrentFolder returned null.");
+            } else {
+                int result = fileBrowseManager.listFiles(current, 0);
+                setStatus("Directory request submitted (result " + result + ").");
+            }
+            fileBrowserDialog.setOnDismissListener(d -> {
+                if (fileBrowseManager != null) fileBrowseManager.removeFileObserver(e05FileObserver);
+                fileBrowserAdapter = null;
+                fileBrowserDialog = null;
+            });
+            fileBrowserDialog.show();
+        } catch (Exception | LinkageError e) {
+            setStatus("E05 file browser failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            append("Browser error: " + e);
+        }
+    }
+
+    private void showRemoteFileDetails(FileStruct file) {
+        String details = "Name: " + file.getName()
+                + "\nType: file"
+                + "\nStorage: " + (browsingStorage == null ? "unknown" : browsingStorage.getName())
+                + "\nDevice index: " + file.getDevIndex()
+                + "\nCluster: " + file.getCluster()
+                + "\n\nThe SDK browser returns metadata. The readBigFile method exists, but the ReadFileParam byte-output contract has not yet been confirmed for this E05 firmware. Export is intentionally not invoked until verified.";
+        new AlertDialog.Builder(this).setTitle("Remote file").setMessage(details)
+                .setPositiveButton("OK", null).show();
+        trafficRecorder.record("RCSP_STORAGE", "LOCAL", "REMOTE_FILE_SELECTED", null, null,
+                null, null, "name=" + file.getName() + ", cluster=" + file.getCluster()
+                        + ", devIndex=" + file.getDevIndex());
+    }
+
     private void startPhotoTransfer(File file) {
         if (!rcspConnected || file == null || !file.isFile()) {
             failPhotoQueue("RCSP is not connected or a prepared photo is missing.");
@@ -1286,6 +1418,7 @@ public class MainActivity extends Activity {
         trafficSaveButton = addButton(root, "9. Save traffic capture (.json)");
         rcspConnectButton = addButton(root, "10. Connect using JieLi RCSP");
         storageManagerButton = addButton(root, "11. View E05 storage");
+        browseFilesButton = addButton(root, "12. Browse E05 files");
         diagnosticsExportButton = addButton(root, "22. Export diagnostic log (.txt)");
         photoUploadButton = addButton(root, "12. Upload photo(s) to E05");
         a2dProbeButton = addButton(root, "13. Query E05 display size (A2D)");
@@ -1308,6 +1441,7 @@ public class MainActivity extends Activity {
         trafficSaveButton.setOnClickListener(v -> saveTrafficCapture());
         rcspConnectButton.setOnClickListener(v -> connectRcsp());
         storageManagerButton.setOnClickListener(v -> showStorageManager());
+        browseFilesButton.setOnClickListener(v -> chooseStorageForBrowsing());
         diagnosticsExportButton.setOnClickListener(v -> exportDiagnostics());
         photoUploadButton.setOnClickListener(v -> choosePhoto());
         a2dProbeButton.setOnClickListener(v -> queryPictureSize());
@@ -1365,6 +1499,7 @@ public class MainActivity extends Activity {
         }
         if (diagnosticsExportButton != null) diagnosticsExportButton.setEnabled(true);
         if (storageManagerButton != null) storageManagerButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive);
+        if (browseFilesButton != null) browseFilesButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive);
         if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive
                 && !photoPreparationActive && !gifTransferActive && !firmwareUpdateActive);
         if (a2dProbeButton != null) a2dProbeButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive && !firmwareUpdateActive);
