@@ -37,6 +37,9 @@ jobs:
         with:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0"
 
+      - name: Add Android Build Tools to PATH
+        run: echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -45,7 +48,9 @@ jobs:
       - name: Build APK
         run: |
           set -euo pipefail
+          cd e05-clean-tool
           gradle --no-daemon :app:assembleDebug --stacktrace
+          cd ..
           mkdir -p output
           cp e05-clean-tool/app/build/outputs/apk/debug/app-debug.apk output/E05-Diagnostic-Clean.apk
           aapt dump badging output/E05-Diagnostic-Clean.apk | tee output/package-info.txt
