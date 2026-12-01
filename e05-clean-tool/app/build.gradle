@@ -20,4 +20,6 @@ dependencies {
     implementation fileTree(include: ['*.aar'], dir: 'libs')
     implementation 'com.google.code.gson:gson:2.13.1'
     implementation 'androidx.annotation:annotation:1.9.1'
+    // Required by JieLi RCSP SDK (RcspOpImpl references androidx.collection.ArrayMap).
+    implementation 'androidx.collection:collection:1.4.5'
 }
