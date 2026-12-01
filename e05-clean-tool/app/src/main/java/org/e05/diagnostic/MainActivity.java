@@ -62,6 +62,7 @@ public class MainActivity extends Activity {
     private static final int REQ_SAVE_DUMP = 41;
     private static final int REQ_SAVE_FIRMWARE = 42;
     private static final int REQ_SAVE_USB = 43;
+    private static final int REQ_SAVE_TRAFFIC = 44;
     private static final String ACTION_USB_PERMISSION = "org.e05.diagnostic.USB_PERMISSION";
     private static final String E05_SERVICE = "c2e6fd00-e966-1000-8000-bef9c223df6a";
     private static final UUID DEVICE_INFO_SERVICE = UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb");
@@ -79,6 +80,8 @@ public class MainActivity extends Activity {
     private UsbDevice usbDevice;
     private UsbMassStorageReader.Result usbResult;
     private Button usbInspectButton, usbExportButton;
+    private Button trafficToggleButton, trafficSaveButton;
+    private final TrafficRecorder trafficRecorder = new TrafficRecorder();
     private boolean usbReceiverRegistered;
     private BluetoothLeScanner scanner;
     private BluetoothGatt gatt;
@@ -146,6 +149,8 @@ public class MainActivity extends Activity {
         firmwareButton = addButton(root, "5. Save firmware capture (.bin)");
         usbInspectButton = addButton(root, "6. Inspect E05 USB storage (read-only)");
         usbExportButton = addButton(root, "7. Export USB files (.zip)");
+        trafficToggleButton = addButton(root, "8. Stop traffic capture");
+        trafficSaveButton = addButton(root, "9. Save traffic capture (.json)");
         scanButton.setOnClickListener(v -> startScan());
         connectButton.setOnClickListener(v -> connectSelected());
         readButton.setOnClickListener(v -> readDeviceInformation());
@@ -153,6 +158,8 @@ public class MainActivity extends Activity {
         firmwareButton.setOnClickListener(v -> saveFirmwareCapture());
         usbInspectButton.setOnClickListener(v -> inspectUsbStorage());
         usbExportButton.setOnClickListener(v -> saveUsbExport());
+        trafficToggleButton.setOnClickListener(v -> toggleTrafficCapture());
+        trafficSaveButton.setOnClickListener(v -> saveTrafficCapture());
         ScrollView scroll = new ScrollView(this);
         output = new TextView(this);
         output.setTextSize(13);
@@ -188,6 +195,8 @@ public class MainActivity extends Activity {
         firmwareButton.setEnabled(proprietaryCapture.size() > 0);
         usbInspectButton.setEnabled(usbManager != null);
         usbExportButton.setEnabled(usbResult != null && !usbResult.files.isEmpty());
+        trafficToggleButton.setText(trafficRecorder.isEnabled() ? "8. Stop traffic capture" : "8. Start traffic capture");
+        trafficSaveButton.setEnabled(trafficRecorder.size() > 0);
     }
 
     private boolean hasBluetoothPermissions() {
@@ -309,6 +318,7 @@ public class MainActivity extends Activity {
         }
         try {
             setStatus("Connecting to " + selected.getAddress() + "...");
+            trafficRecorder.record("BLE", "PHONE_TO_BADGE", "CONNECT_REQUEST", null, null, null, null, selected.getAddress());
             gatt = selected.connectGatt(this, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
         } catch (SecurityException e) {
             setStatus("Bluetooth permission error: " + e.getMessage());
@@ -320,6 +330,7 @@ public class MainActivity extends Activity {
     private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
         @Override public void onConnectionStateChange(BluetoothGatt bluetoothGatt, int statusCode, int newState) {
             runOnUiThread(() -> {
+                trafficRecorder.record("BLE", "LOCAL", "CONNECTION_STATE", null, null, null, statusCode, "new_state=" + newState);
                 if (statusCode != BluetoothGatt.GATT_SUCCESS) {
                     setStatus("GATT connection error: " + statusCode);
                     connected = false;
@@ -347,6 +358,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 List<BluetoothGattService> services = bluetoothGatt.getServices();
+                trafficRecorder.record("BLE", "BADGE_TO_PHONE", "SERVICE_DISCOVERY_COMPLETE", null, null, null, statusCode, "service_count=" + services.size());
                 append("Discovered " + services.size() + " service(s):");
                 for (BluetoothGattService service : services) {
                     append("SERVICE " + service.getUuid());
@@ -369,22 +381,34 @@ public class MainActivity extends Activity {
         }
 
         @Override public void onDescriptorWrite(BluetoothGatt bluetoothGatt, BluetoothGattDescriptor descriptor, int statusCode) {
+            BluetoothGattCharacteristic ch = descriptor.getCharacteristic();
+            trafficRecorder.record("BLE", "LOCAL", "DESCRIPTOR_WRITE_RESULT", ch.getService().getUuid().toString(), ch.getUuid().toString(), descriptor.getValue(), statusCode, "descriptor=" + descriptor.getUuid());
             runOnUiThread(() -> writeNextDescriptor());
         }
 
+        @Override public void onCharacteristicWrite(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, int statusCode) {
+            trafficRecorder.record("BLE", "BADGE_TO_PHONE", "CHARACTERISTIC_WRITE_RESULT", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), characteristic.getValue(), statusCode, null);
+        }
+
         @Override public void onCharacteristicRead(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, int statusCode) {
-            handleCharacteristicValue(characteristic, characteristic.getValue(), statusCode, true);
+            byte[] value = characteristic.getValue();
+            trafficRecorder.record("BLE", "BADGE_TO_PHONE", "CHARACTERISTIC_READ_RESPONSE", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), value, statusCode, null);
+            handleCharacteristicValue(characteristic, value, statusCode, true);
         }
 
         @Override public void onCharacteristicRead(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, byte[] value, int statusCode) {
+            trafficRecorder.record("BLE", "BADGE_TO_PHONE", "CHARACTERISTIC_READ_RESPONSE", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), value, statusCode, null);
             handleCharacteristicValue(characteristic, value, statusCode, true);
         }
 
         @Override public void onCharacteristicChanged(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic) {
-            handleCharacteristicValue(characteristic, characteristic.getValue(), BluetoothGatt.GATT_SUCCESS, false);
+            byte[] value = characteristic.getValue();
+            trafficRecorder.record("BLE", "BADGE_TO_PHONE", "NOTIFICATION_OR_INDICATION", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), value, BluetoothGatt.GATT_SUCCESS, null);
+            handleCharacteristicValue(characteristic, value, BluetoothGatt.GATT_SUCCESS, false);
         }
 
         @Override public void onCharacteristicChanged(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, byte[] value) {
+            trafficRecorder.record("BLE", "BADGE_TO_PHONE", "NOTIFICATION_OR_INDICATION", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), value, BluetoothGatt.GATT_SUCCESS, null);
             handleCharacteristicValue(characteristic, value, BluetoothGatt.GATT_SUCCESS, false);
         }
     };
@@ -404,6 +428,7 @@ public class MainActivity extends Activity {
         byte[] enable = (properties & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
                 ? BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
                 : BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE;
+        trafficRecorder.record("BLE", "PHONE_TO_BADGE", "ENABLE_NOTIFICATION_DESCRIPTOR_WRITE", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), enable, null, "descriptor=" + descriptor.getUuid());
         try {
             gatt.setCharacteristicNotification(characteristic, true);
             if (Build.VERSION.SDK_INT >= 33) {
@@ -444,6 +469,7 @@ public class MainActivity extends Activity {
             return;
         }
         BluetoothGattCharacteristic characteristic = readQueue.get(readIndex++);
+        trafficRecorder.record("BLE", "PHONE_TO_BADGE", "CHARACTERISTIC_READ_REQUEST", characteristic.getService().getUuid().toString(), characteristic.getUuid().toString(), null, null, null);
         try {
             boolean started = gatt.readCharacteristic(characteristic);
             if (!started) handler.postDelayed(this::readNextCharacteristic, 350);
@@ -621,6 +647,23 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void toggleTrafficCapture() {
+        boolean next = !trafficRecorder.isEnabled();
+        trafficRecorder.setEnabled(next);
+        if (next) trafficRecorder.record("APP", "LOCAL", "CAPTURE_STARTED", null, null, null, null, "App-owned BLE and HTTP events");
+        setStatus(next ? "Traffic capture started." : "Traffic capture paused.");
+        refreshButtons();
+    }
+
+    private void saveTrafficCapture() {
+        if (trafficRecorder.size() == 0) { toast("No traffic events captured yet."); return; }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, "E05-traffic-capture.json");
+        startActivityForResult(intent, REQ_SAVE_TRAFFIC);
+    }
+
     private void saveDump() {
         if (values.isEmpty()) {
             toast("No device information has been read yet.");
@@ -651,7 +694,10 @@ public class MainActivity extends Activity {
         Uri uri = data.getData();
         try (OutputStream stream = getContentResolver().openOutputStream(uri)) {
             if (stream == null) throw new IllegalStateException("Could not open destination.");
-            if (requestCode == REQ_SAVE_DUMP) {
+            if (requestCode == REQ_SAVE_TRAFFIC) {
+                stream.write(trafficRecorder.toJson().toString(2).getBytes(StandardCharsets.UTF_8));
+                toast("Traffic capture saved. It contains app-owned traffic only, not other apps or encrypted radio frames.");
+            } else if (requestCode == REQ_SAVE_DUMP) {
                 stream.write(buildDumpJson().toString(2).getBytes(StandardCharsets.UTF_8));
                 toast("Device information saved.");
             } else if (requestCode == REQ_SAVE_USB) {
