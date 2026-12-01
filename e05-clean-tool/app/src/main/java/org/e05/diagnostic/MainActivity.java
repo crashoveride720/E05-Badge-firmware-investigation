@@ -1,5 +1,6 @@
 package org.e05.diagnostic;
 
+import androidx.core.widget.NestedScrollView;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -1255,15 +1256,17 @@ public class MainActivity extends Activity {
         // The outer ScrollView must contain the heading, status, and every action
         // button. Previously only the diagnostic output was scrollable, leaving
         // the lower controls unreachable on shorter phone displays.
-        ScrollView pageScroll = new ScrollView(this);
+        NestedScrollView pageScroll = new NestedScrollView(this);
         pageScroll.setFillViewport(true);
         pageScroll.setVerticalScrollBarEnabled(true);
+        pageScroll.setSmoothScrollingEnabled(true);
+        pageScroll.setNestedScrollingEnabled(false);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(20, 18, 20, 18);
-        pageScroll.addView(root, new ScrollView.LayoutParams(
-                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        pageScroll.addView(root, new NestedScrollView.LayoutParams(
+                NestedScrollView.LayoutParams.MATCH_PARENT, NestedScrollView.LayoutParams.WRAP_CONTENT));
 
         TextView heading = new TextView(this);
         heading.setText("E05 UTILITY");
@@ -1320,15 +1323,12 @@ public class MainActivity extends Activity {
 
         // Keep diagnostic text in its own bounded viewport so it cannot make
         // the action-button page unnecessarily long.
-        ScrollView logScroll = new ScrollView(this);
-        logScroll.setVerticalScrollBarEnabled(true);
         output = new TextView(this);
         output.setTextSize(13);
         output.setTextIsSelectable(true);
         output.setPadding(0, 14, 0, 0);
-        logScroll.addView(output);
         int logHeight = (int) (160 * getResources().getDisplayMetrics().density);
-        root.addView(logScroll, new LinearLayout.LayoutParams(
+        root.addView(output, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, logHeight));
         setContentView(pageScroll);
     }
