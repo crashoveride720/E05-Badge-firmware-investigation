@@ -17,3 +17,13 @@ The documented evidence does not yet identify a firmware-read command or prove t
 
 ## Build
 The GitHub Actions workflow `.github/workflows/build-e05-clean-tool.yml` builds and signs the APK.
+
+## Direct Android USB storage inspection
+
+The app also supports Android USB Host mode. Connect the E05 to the Android phone using a USB-OTG adapter, keep the badge display awake, grant the Android USB permission prompt, and select **Inspect E05 USB storage**.
+
+The USB reader locates a USB Mass Storage Bulk-Only Transport interface, reads the media using SCSI TEST UNIT READY, READ CAPACITY(10), and READ(10), then parses FAT12/FAT16/FAT32 directories. It lists files with sizes and SHA-256 hashes and can export a ZIP containing the files and a manifest.
+
+This is a **read-only file-level export**. The reader contains no SCSI WRITE command, filesystem mutation, delete, format, or firmware-flashing operation. It is not a raw disk image and does not imply that firmware is stored on the volume. The previously observed E05 volume contained user-uploaded display media.
+
+USB Host access depends on the phone, OTG adapter, E05 staying awake, and Android granting access to the mass-storage interface. USB hardware behavior must be validated on the actual E05 and phone.
