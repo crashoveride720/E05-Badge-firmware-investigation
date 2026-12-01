@@ -8,8 +8,8 @@ android {
         applicationId 'org.e05.diagnostic'
         minSdk 26
         targetSdk 35
-        versionCode 7
-        versionName '1.3.2'
+        versionCode 8
+        versionName '1.3.3'
     }
     buildTypes {
         debug {
@@ -26,6 +26,8 @@ dependencies {
     implementation fileTree(include: ['*.aar'], dir: 'libs')
     implementation 'com.google.code.gson:gson:2.13.1'
     implementation 'androidx.annotation:annotation:1.9.1'
+    // JieLi RCSP references ActivityCompat; package AndroidX Core explicitly.
+    implementation 'androidx.core:core:1.15.0'
     // Required by JieLi RCSP SDK (RcspOpImpl references androidx.collection.ArrayMap).
     implementation 'androidx.collection:collection:1.3.0'
 }
