@@ -1,0 +1,114 @@
+name: E05 Copilot Investigation
+
+on:
+  workflow_dispatch:
+    inputs:
+      focus:
+        description: "Investigation focus (or leave as comprehensive review)"
+        required: false
+        type: string
+        default: "Comprehensive evidence-led E05 investigation"
+
+permissions:
+  contents: read
+  copilot-requests: write
+
+concurrency:
+  group: e05-copilot-investigation
+  cancel-in-progress: false
+
+jobs:
+  investigate:
+    name: Run E05 engineering agents
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Install GitHub Copilot CLI
+        run: npm install --global @github/copilot
+
+      - name: Run E05 lead and specialist agents
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INVESTIGATION_FOCUS: ${{ inputs.focus }}
+        run: |
+          prompt="$(cat <<'PROMPT'
+          You are the E05 engineering lead. Use the repository's custom agent profile
+          .github/agents/e05-lead.agent.md as your operating instructions. Delegate
+          bounded work to the APK Investigator, Protocol Investigator, Android
+          Developer, and Build & QA agents where supported by Copilot CLI. If
+          delegation is unavailable, perform the review in clearly separated
+          specialist workstreams and state that no separate subagent execution occurred.
+
+          Investigation focus: ${INVESTIGATION_FOCUS}
+
+          Read README.md, .github/copilot-instructions.md, all relevant docs,
+          evidence indexes, tests, scripts, existing workflows, and the current
+          E05 Utility source. Reconcile findings against the retained evidence.
+          Prioritize tracing the ZRun APK's OTA model/adaptation resolver and
+          request construction, identifying external hosts and call paths, and
+          explaining BLE/USB transport evidence and capture gaps.
+
+          Evidence requirements:
+          - Label every conclusion Observed, Inferred, Hypothesis, or Unknown.
+          - Cite exact repository paths, classes, methods, and evidence records.
+          - Separate source-code strings from proven runtime behavior.
+          - Do not invent URLs, model identifiers, protocol commands, packet
+            interpretations, test results, or firmware-download locations.
+          - Record specialist assignments and whether each was actually delegated.
+
+          Hard restrictions:
+          - Treat crashoveride720/Zrun-Strip-down as read-only reference material.
+          - Do not modify any badge or issue BLE GATT writes, HID/vendor writes,
+            OTA transfers, firmware flashing, erase, reset, or other state changes.
+          - Do not contact manufacturer endpoints, replay requests, or perform
+            external network tests.
+          - Do not change repository source, documentation, workflows, branches,
+            issues, pull requests, releases, or settings.
+          - Do not commit, push, or merge anything.
+          - The only permitted output file is reports/e05-investigation-report.md.
+          - Do not include secrets, credentials, personal data, or binary contents.
+
+          Produce a concise but technically detailed report with:
+          1. Executive summary and current firmware-acquisition status.
+          2. Confirmed ZRun APK architecture and external service map.
+          3. End-to-end OTA request construction, field provenance, URL assembly,
+             response handling, and unresolved model/adaptation values.
+          4. BLE, USB, and other transport findings with evidence and limitations.
+          5. E05 Utility implementation and build/QA status.
+          6. Contradictions, missing evidence, and prioritized next steps.
+          7. Specialist workstream results and delegation limitations.
+          8. Explicit list of tests actually run (do not claim tests not run).
+
+          Write the complete report to reports/e05-investigation-report.md.
+          PROMPT
+          )"
+          copilot --agent=e05-lead -p "$prompt" --allow-tool=read --allow-tool=write --no-ask-user
+
+      - name: Publish report in workflow summary
+        if: always()
+        run: |
+          if [ -f reports/e05-investigation-report.md ]; then
+            cat reports/e05-investigation-report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The agent did not produce reports/e05-investigation-report.md." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload investigation report
+        if: always() && hashFiles('reports/e05-investigation-report.md') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: e05-investigation-report
+          path: reports/e05-investigation-report.md
+          if-no-files-found: error
+          retention-days: 30
