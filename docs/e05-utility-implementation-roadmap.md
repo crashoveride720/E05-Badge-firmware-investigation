@@ -247,3 +247,25 @@ The recorder and identity work must precede media/OTA implementation so the miss
 ## Definition of done
 
 E05 Utility is complete when a user can connect to the physical E05, identify it, browse/read its storage, upload supported pictures and animated GIFs, check/download a compatible firmware update, execute a verified OTA update, and export complete diagnostic records for these operations—while unrelated ZRun features remain absent and the APK passes reproducible CI/security checks.
+
+
+## Live status update — 2026-12-01
+
+The 1.3.3 build has now been tested against the physical E05. The explicit AndroidX Core dependency fixed the prior `ActivityCompat` class-loading failure. The app reached JieLi RCSP, authenticated successfully, read a JPEG from the badge, and uploaded a 28,969-byte JPEG to the badge's `SD Card 1`; the SDK reported successful completion for both transfers.
+
+This advances Phase 1 (connection/authentication) to **verified on physical E05** for the tested session and demonstrates the core transport needed by Phases 3 and 4. It does not mean the file-browser UI, general file handling, GIF conversion, or complete media workflow has passed acceptance.
+
+| Phase | Updated status |
+|---|---|
+| 0 — Baseline/build | **Built and CI verified** through E05 Utility 1.3.3 |
+| 1 — Connection/identity | **Physical RCSP connection and authentication verified**; full identity/capability inventory still incomplete |
+| 2 — Protocol recorder | **Useful real-device evidence captured**; complete centralized BLE + HTTP recorder acceptance still open |
+| 3 — Storage/file browser | **Single-file read from badge verified**; general listing/browser/export UI remains to implement or validate |
+| 4 — Media upload | **One JPEG upload verified**; broader image compatibility and GIF/video workflows remain open |
+| 5 — OTA discovery/download | **Unverified**; E05 model mapping and real vendor response remain unresolved |
+| 6 — Firmware OTA | **Unverified and disabled** |
+| 7 — Cleanup/release | **In progress**; current diagnostic build is not yet the finished feature-complete app |
+
+The latest Android bug report records an `EXIT_SELF` event described as `stop org.e05.diagnostic due to SPEG`, alongside a successful SPEG event. This is not evidence of a Java crash or an RCSP failure. See [the current engineering status report](e05-utility-current-status-2026-12-01.md) for exact observations and limitations.
+
+**Next implementation priority:** build the in-app RCSP storage browser and robust file read/export flow, preserving the proven JPEG upload path. Do not restart connection troubleshooting unless a new log demonstrates a regression. Keep firmware flashing disabled until the E05-specific OTA path and complete update/reboot verification are established.
