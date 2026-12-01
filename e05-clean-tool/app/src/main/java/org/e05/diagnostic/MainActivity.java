@@ -1156,7 +1156,7 @@ public class MainActivity extends Activity {
         firmwareButton = addButton(root, "5. Save firmware capture (.bin)");
         usbInspectButton = addButton(root, "6. Inspect E05 USB storage (read-only)");
         usbExportButton = addButton(root, "7. Export USB files (.zip)");
-        trafficToggleButton = addButton(root, "8. Stop traffic capture");
+        trafficToggleButton = addButton(root, "8. Start traffic capture");
         trafficSaveButton = addButton(root, "9. Save traffic capture (.json)");
         rcspConnectButton = addButton(root, "10. Connect using JieLi RCSP");
         photoUploadButton = addButton(root, "11. Upload photo to E05");
