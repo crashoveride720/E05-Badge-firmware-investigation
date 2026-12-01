@@ -85,6 +85,7 @@ public class MainActivity extends Activity {
     private static final int REQ_SAVE_TRAFFIC = 44;
     private static final int REQ_PICK_PHOTO = 45;
     private static final int REQ_PICK_GIF = 46;
+    private static final int REQ_EXPORT_FIRMWARE = 47;
     private static final UUID E05_SERVICE_UUID = UUID.fromString("c2e6fd00-e966-1000-8000-bef9c223df6a");
     private static final UUID E05_WRITE_UUID = UUID.fromString("c2e6fd02-e966-1000-8000-bef9c223df6a");
     private static final UUID E05_NOTIFY_UUID = UUID.fromString("c2e6fd01-e966-1000-8000-bef9c223df6a");
@@ -107,6 +108,7 @@ public class MainActivity extends Activity {
     private Button usbInspectButton, usbExportButton;
     private Button trafficToggleButton, trafficSaveButton;
     private Button rcspConnectButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton, bindButton;
+    private Button otaCheckButton, firmwareDownloadButton, firmwareExportButton;
     private int a2dSequence;
     private int videoDialWidth;
     private int videoDialHeight;
@@ -122,6 +124,8 @@ public class MainActivity extends Activity {
     private String devicePactVersion = "";
     private String deviceFirmwareVersion = "";
     private QixA2dVideoTransfer qixVideoTransfer;
+    private OtaClient.CheckResult otaCheckResult;
+    private OtaClient.DownloadResult firmwareDownloadResult;
     private byte[] a2dRxPending = new byte[0];
     private final Queue<byte[]> a2dWriteQueue = new ArrayDeque<>();
     private boolean a2dWriteQueueActive;
@@ -328,6 +332,8 @@ public class MainActivity extends Activity {
             append("E05 bind response had unexpected length: " + (payload == null ? 0 : payload.length));
             return;
         }
+        otaCheckResult = null;
+        firmwareDownloadResult = null;
         deviceBindState = payload[0] & 0xFF;
         devicePactVersion = decodePaddedAscii(payload, 1, 3);
         deviceFirmwareVersion = decodePaddedAscii(payload, 4, 3);
@@ -369,6 +375,110 @@ public class MainActivity extends Activity {
                 | ((data[offset + 1] & 0xFF) << 16)
                 | ((data[offset + 2] & 0xFF) << 8)
                 | (data[offset + 3] & 0xFF);
+    }
+
+    private void checkFirmwareUpdate() {
+        if (deviceSerialNumber == 0 || deviceFirmwareVersion == null || deviceFirmwareVersion.isEmpty()) {
+            setStatus("Read E05 identity first (button 15).");
+            return;
+        }
+        otaCheckButton.setEnabled(false);
+        setStatus("Resolving E05 OTA model and checking the ZRun update service...");
+        final int serial = deviceSerialNumber;
+        final String version = deviceFirmwareVersion;
+        new Thread(() -> {
+            try {
+                OtaClient.CheckResult result = OtaClient.checkFirmware(
+                        MainActivity.this, serial, version, trafficRecorder);
+                runOnUiThread(() -> {
+                    otaCheckResult = result;
+                    firmwareDownloadResult = null;
+                    append("OTA check request: " + result.requestJson);
+                    append("OTA check response: code=" + result.responseCode + ", message=" + result.message
+                            + ", model=" + result.resolvedModel + ", current=" + result.firmwareVersion);
+                    if (result.hasDownload()) {
+                        append("Firmware available: " + result.upgradeTitle
+                                + ", target=" + result.upgradeVersion
+                                + ", size=" + result.upgradeSize
+                                + ", URL=" + result.downloadAddress);
+                        setStatus("Firmware package available. Review details, then download it.");
+                    } else {
+                        append("OTA response body: " + result.responseJson);
+                        setStatus("OTA check completed; server did not provide a firmware download URL.");
+                    }
+                    refreshButtons();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    setStatus("Firmware check failed: " + e.getMessage());
+                    append("Firmware check failed: " + e);
+                    refreshButtons();
+                });
+            }
+        }, "E05-OTA-Check").start();
+    }
+
+    private void downloadFirmwarePackage() {
+        if (otaCheckResult == null || !otaCheckResult.hasDownload()) {
+            setStatus("Run the firmware check first.");
+            return;
+        }
+        firmwareDownloadButton.setEnabled(false);
+        setStatus("Downloading firmware package from the OTA server...");
+        String targetVersion = otaCheckResult.upgradeVersion == null
+                ? "unknown" : otaCheckResult.upgradeVersion.replaceAll("[^A-Za-z0-9._-]", "_");
+        File destination = new File(getCacheDir(), "e05-firmware-" + targetVersion + ".bin");
+        String downloadUrl = otaCheckResult.downloadAddress;
+        new Thread(() -> {
+            try {
+                OtaClient.DownloadResult result = OtaClient.downloadFirmware(
+                        downloadUrl, destination, trafficRecorder);
+                runOnUiThread(() -> {
+                    firmwareDownloadResult = result;
+                    append("Firmware package downloaded: " + result.bytes + " bytes"
+                            + ", SHA-256=" + result.sha256
+                            + ", content-type=" + result.contentType
+                            + ", cache-file=" + result.file.getAbsolutePath());
+                    setStatus("Firmware package downloaded and recorded. Flashing remains locked pending package and transport validation.");
+                    refreshButtons();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    setStatus("Firmware download failed: " + e.getMessage());
+                    append("Firmware download failed: " + e);
+                    refreshButtons();
+                });
+            }
+        }, "E05-OTA-Download").start();
+    }
+
+    private void exportFirmwarePackage() {
+        if (firmwareDownloadResult == null || firmwareDownloadResult.file == null
+                || !firmwareDownloadResult.file.isFile()) {
+            setStatus("Download the firmware package first.");
+            return;
+        }
+        String version = otaCheckResult == null || otaCheckResult.upgradeVersion == null
+                ? "download" : otaCheckResult.upgradeVersion.replaceAll("[^A-Za-z0-9._-]", "_");
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/octet-stream");
+        intent.putExtra(Intent.EXTRA_TITLE, "e05-firmware-" + version + ".bin");
+        startActivityForResult(intent, REQ_EXPORT_FIRMWARE);
+    }
+
+    private void copyFirmwareToUri(Uri destinationUri) throws Exception {
+        if (firmwareDownloadResult == null || firmwareDownloadResult.file == null) {
+            throw new IllegalStateException("No downloaded firmware file is available.");
+        }
+        try (InputStream input = new FileInputStream(firmwareDownloadResult.file);
+             OutputStream output = getContentResolver().openOutputStream(destinationUri, "w")) {
+            if (output == null) throw new IllegalStateException("Cannot open export destination.");
+            byte[] buffer = new byte[32768];
+            int read;
+            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+            output.flush();
+        }
     }
 
     private void chooseGif() {
@@ -804,6 +914,9 @@ public class MainActivity extends Activity {
         videoInfoButton = addButton(root, "13. Query video-dial capabilities");
         gifUploadButton = addButton(root, "14. Upload animated GIF to E05");
         bindButton = addButton(root, "15. Read E05 identity (bind request)");
+        otaCheckButton = addButton(root, "16. Check for firmware update");
+        firmwareDownloadButton = addButton(root, "17. Download firmware package");
+        firmwareExportButton = addButton(root, "18. Export downloaded firmware package");
         scanButton.setOnClickListener(v -> startScan());
         connectButton.setOnClickListener(v -> connectSelected());
         readButton.setOnClickListener(v -> readDeviceInformation());
@@ -819,6 +932,9 @@ public class MainActivity extends Activity {
         videoInfoButton.setOnClickListener(v -> queryVideoDialInfo());
         gifUploadButton.setOnClickListener(v -> chooseGif());
         bindButton.setOnClickListener(v -> sendBindRequest());
+        otaCheckButton.setOnClickListener(v -> checkFirmwareUpdate());
+        firmwareDownloadButton.setOnClickListener(v -> downloadFirmwarePackage());
+        firmwareExportButton.setOnClickListener(v -> exportFirmwarePackage());
         ScrollView scroll = new ScrollView(this);
         output = new TextView(this);
         output.setTextSize(13);
@@ -866,6 +982,13 @@ public class MainActivity extends Activity {
         if (gifUploadButton != null) gifUploadButton.setEnabled(rcspConnected && !gifTransferActive
                 && !photoTransferActive && videoDialWidth > 0 && videoDialHeight > 0);
         if (bindButton != null) bindButton.setEnabled(rcspConnected && !gifTransferActive && !photoTransferActive);
+        if (otaCheckButton != null) otaCheckButton.setEnabled(rcspConnected && deviceSerialNumber != 0
+                && !deviceFirmwareVersion.isEmpty() && !gifTransferActive && !photoTransferActive);
+        if (firmwareDownloadButton != null) firmwareDownloadButton.setEnabled(
+                otaCheckResult != null && otaCheckResult.hasDownload() && firmwareDownloadResult == null);
+        if (firmwareExportButton != null) firmwareExportButton.setEnabled(
+                firmwareDownloadResult != null && firmwareDownloadResult.file != null
+                        && firmwareDownloadResult.file.isFile());
     }
 
     private boolean hasBluetoothPermissions() {
@@ -1379,6 +1502,17 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_EXPORT_FIRMWARE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                try {
+                    copyFirmwareToUri(data.getData());
+                    setStatus("Firmware package exported.");
+                } catch (Exception e) {
+                    setStatus("Firmware export failed: " + e.getMessage());
+                }
+            }
+            return;
+        }
         if (requestCode == REQ_PICK_GIF) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) processGifUri(data.getData());
             return;
