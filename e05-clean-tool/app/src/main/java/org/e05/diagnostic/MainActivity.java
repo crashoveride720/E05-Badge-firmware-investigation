@@ -930,7 +930,7 @@ public class MainActivity extends Activity {
         if (scaled != source) scaled.recycle();
         trafficRecorder.record("FILE", "PHONE_LOCAL", "PHOTO_PREPARED", null, null, null, null,
                 "name=" + outputFile.getName() + ", bytes=" + outputFile.length() + ", dimensions=368x368");
-        append("Prepared " + outputFile.getName() + " (" + outputFile.length() + " bytes, 368x368 JPEG).");
+        runOnUiThread(() -> append("Prepared " + outputFile.getName() + " (" + outputFile.length() + " bytes, 368x368 JPEG)."));
         return outputFile;
     }
 
