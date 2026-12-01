@@ -124,6 +124,26 @@ See [HTTP test log](../tests/http-test-log.md). The user's manual attempts produ
 
 The APK trace now confirms that POST JSON to the double-slash path is the app's constructed request shape. The server's response still rejects it. An HTTP 200 with an explicit illegal-request body is not a successful API response.
 
+### ZRun media transfer and OTA capabilities — APK string/class evidence
+
+Additional inspection of the retained ZRun 2.9.9 APK identifies application and SDK symbols associated with media transfer:
+
+- App-side method names include `sendDialFile`, `sendFileWithPreflight`, `sendImage`, `sendMapFile`, `sendPhotoFile`, and `sendVideoFile`.
+- The APK contains a `sendQueryImageInfo: 0x71 0x0E` diagnostic string and an `ImagePushTask(jpegPath=...)` task string.
+- JieLi RCSP SDK command names include `CMD_SMALL_FILE_TRANSFER`, `CMD_START_FILE_TRANSFER`, `CMD_START_LARGE_FILE_TRANSFER`, `CMD_LARGE_FILE_TRANSFER_OP`, `CMD_STOP_FILE_TRANSFER`, `CMD_READ_FILE_FROM_DEVICE`, `CMD_FILE_BROWSE_DELETE`, and related file-transfer commands.
+- OTA command names include `CMD_OTA_INQUIRE_DEVICE_IF_CAN_UPDATE`, `CMD_OTA_NOTIFY_UPDATE_CONTENT_SIZE`, `CMD_OTA_SEND_FIRMWARE_UPDATE_BLOCK`, `CMD_OTA_GET_DEVICE_UPDATE_FILE_INFO_OFFSET`, `CMD_OTA_GET_DEVICE_REFRESH_FIRMWARE_STATUS`, `CMD_OTA_ENTER_UPDATE_MODE`, and `CMD_OTA_EXIT_UPDATE_MODE`.
+- The APK contains app-side classes named `BleUpgradeChannel`, `OTACheckManager`, `OtaConfigResolver`, and `UpgradeViewModel`.
+
+These are names recovered from DEX strings/class metadata. They establish that the app bundles media/file-transfer and OTA client code, but do not yet prove which specific commands are used by the E05, their parameter encoding, sequencing, chunk size, checksums, or whether the media path uses the same transport as the USB-visible FAT volume. The exact E05 runtime transaction still needs to be captured/reconstructed.
+
+### Diagnostic app traffic capture
+
+The clean diagnostic app now includes an in-memory traffic recorder for app-owned BLE GATT operations. It records connection state, service discovery, characteristic read requests/responses, notifications/indications, descriptor writes, and characteristic write payloads/status when future transfer code uses the instrumented write wrapper. It exports timestamped JSON with payload hex and Base64.
+
+The recorder also exposes HTTP request/response recording methods for the OTA check/download client to use when that client is implemented. Those methods are not yet connected to a live OTA request. The app does not passively inspect traffic from the separate ZRun application, and it does not capture raw over-the-air radio frames outside the app's Android GATT callbacks.
+
+This capture foundation is intended to preserve each app-generated transaction while media upload and OTA operations are ported. Do not interpret a JSON capture as a complete BLE link-layer trace.
+
 ## Unresolved questions
 
 1. What exact value does `model` contain for the E05? The BLE advertising name `E05` and generic model `hid_mouse` are not proof of the server model code.
