@@ -3,6 +3,7 @@ package org.e05.diagnostic;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.PendingIntent;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
@@ -18,8 +19,14 @@ import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.Intent;
+import android.content.Context;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbDeviceConnection;
+import android.hardware.usb.UsbManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -35,6 +42,8 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
@@ -52,6 +61,8 @@ public class MainActivity extends Activity {
     private static final int REQ_PERMS = 40;
     private static final int REQ_SAVE_DUMP = 41;
     private static final int REQ_SAVE_FIRMWARE = 42;
+    private static final int REQ_SAVE_USB = 43;
+    private static final String ACTION_USB_PERMISSION = "org.e05.diagnostic.USB_PERMISSION";
     private static final String E05_SERVICE = "c2e6fd00-e966-1000-8000-bef9c223df6a";
     private static final UUID DEVICE_INFO_SERVICE = UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb");
     private static final UUID BATTERY_SERVICE = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
@@ -64,6 +75,11 @@ public class MainActivity extends Activity {
     private final Queue<BluetoothGattDescriptor> descriptorQueue = new ArrayDeque<>();
     private final ByteArrayOutputStream proprietaryCapture = new ByteArrayOutputStream();
     private BluetoothAdapter adapter;
+    private UsbManager usbManager;
+    private UsbDevice usbDevice;
+    private UsbMassStorageReader.Result usbResult;
+    private Button usbInspectButton, usbExportButton;
+    private boolean usbReceiverRegistered;
     private BluetoothLeScanner scanner;
     private BluetoothGatt gatt;
     private BluetoothDevice selected;
@@ -75,11 +91,36 @@ public class MainActivity extends Activity {
     private int readIndex;
     private boolean initialReadsStarted;
 
+    private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            String action = intent.getAction();
+            if (ACTION_USB_PERMISSION.equals(action)) {
+                UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                if (granted && device != null) readUsbStorage(device);
+                else setStatus("USB permission was not granted.");
+            } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                UsbDevice detached = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                if (usbDevice != null && detached != null && usbDevice.getDeviceId() == detached.getDeviceId()) {
+                    usbResult = null; usbDevice = null;
+                    append("USB device disconnected. Keep the E05 display awake during storage reads.");
+                    refreshButtons();
+                }
+            }
+        }
+    };
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         buildUi();
         BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
         adapter = manager == null ? null : manager.getAdapter();
+        usbManager = (UsbManager) getSystemService(USB_SERVICE);
+        IntentFilter usbFilter = new IntentFilter(ACTION_USB_PERMISSION);
+        usbFilter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbReceiver, usbFilter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(usbReceiver, usbFilter);
+        usbReceiverRegistered = true;
         setStatus("Ready. This build contains no advertising or analytics SDKs.");
         append("Firmware export is a raw capture of bytes the badge exposes. A complete firmware image is not yet verified.");
         refreshButtons();
@@ -103,11 +144,15 @@ public class MainActivity extends Activity {
         readButton = addButton(root, "3. Read device information");
         dumpButton = addButton(root, "4. Save device information");
         firmwareButton = addButton(root, "5. Save firmware capture (.bin)");
+        usbInspectButton = addButton(root, "6. Inspect E05 USB storage (read-only)");
+        usbExportButton = addButton(root, "7. Export USB files (.zip)");
         scanButton.setOnClickListener(v -> startScan());
         connectButton.setOnClickListener(v -> connectSelected());
         readButton.setOnClickListener(v -> readDeviceInformation());
         dumpButton.setOnClickListener(v -> saveDump());
         firmwareButton.setOnClickListener(v -> saveFirmwareCapture());
+        usbInspectButton.setOnClickListener(v -> inspectUsbStorage());
+        usbExportButton.setOnClickListener(v -> saveUsbExport());
         ScrollView scroll = new ScrollView(this);
         output = new TextView(this);
         output.setTextSize(13);
@@ -141,6 +186,8 @@ public class MainActivity extends Activity {
         readButton.setEnabled(connected && gatt != null);
         dumpButton.setEnabled(!values.isEmpty());
         firmwareButton.setEnabled(proprietaryCapture.size() > 0);
+        usbInspectButton.setEnabled(usbManager != null);
+        usbExportButton.setEnabled(usbResult != null && !usbResult.files.isEmpty());
     }
 
     private boolean hasBluetoothPermissions() {
@@ -543,5 +590,6 @@ public class MainActivity extends Activity {
         super.onDestroy();
         try { if (scanner != null && scanning) scanner.stopScan(scanCallback); } catch (Exception ignored) {}
         try { if (gatt != null) gatt.close(); } catch (Exception ignored) {}
+        if (usbReceiverRegistered) { try { unregisterReceiver(usbReceiver); } catch (Exception ignored) {} usbReceiverRegistered = false; }
     }
 }
