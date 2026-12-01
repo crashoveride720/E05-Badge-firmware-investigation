@@ -416,6 +416,9 @@ public class MainActivity extends Activity {
         String key = serviceUuid + "/" + charUuid;
         String hex = toHex(value);
         String decoded = printableAscii(value);
+        if (characteristic.getUuid().toString().toLowerCase(Locale.US).endsWith("00002a19-0000-1000-8000-00805f9b34fb") && value.length > 0) {
+            decoded = (value[0] & 0xff) + "%";
+        }
         if (serviceUuid.equalsIgnoreCase(E05_SERVICE)) {
             synchronized (proprietaryCapture) {
                 try { proprietaryCapture.write(value); } catch (Exception ignored) {}
