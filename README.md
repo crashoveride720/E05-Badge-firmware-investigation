@@ -12,6 +12,7 @@ A documented, evidence-led investigation to identify and obtain the firmware ima
 - The JSON keys are `model`, `type`, `version`, and `appversion`; `type` is `OTA` and this APK sends `appversion` as `2.9.9`.
 - The app's actual E05 model/adaptation value is still unresolved. The manual test's `model=E05` is provisional.
 - The user's test of the double-slash route received an explicit illegal-request response. No firmware URL has been returned.
+- USB exposes a 1.51 MiB Jieli `BR35 UDISK` media volume. It disconnects when the screen sleeps; the read-only file copy contained user-uploaded display media, not firmware. See [USB observations](docs/usb-storage-observations.md).
 - The 2026-11-30 Android 17 bug report contains an extractable btsnooz v2 HCI capture (6,990 records). It shows BLE security-channel traffic and E05 HID registration, but no ATT/GATT packets; see [BLE capture analysis](docs/ble-capture-analysis-2026-11-30.md).
 
 ## Tested ZRun APK
@@ -45,7 +46,7 @@ The APK contains the ZRun Android app, six DEX code files, native audio/video an
 
 ## Next priority
 
-Trace the E05-specific model/adaptation resolution and runtime network interceptors/configuration. Then reproduce the APK's exact request with the resolved values and preserve the raw response. If the response supplies `download_address` or `downloadUrl`, retrieve the binary and record its SHA-256, size, and file identification.
+Trace the E05 bind/transport implementation in the retained ZRun APK to determine whether the relevant application exchange uses BLE GATT, classic HID, or another vendor-specific path. The recovered Android HCI capture contains no ATT/GATT packets, so do not repeat the same HCI/Nobita attempt. In parallel, continue tracing the OTA model/adaptation resolver and runtime request configuration; only reproduce the OTA request once the E05-specific values are proven.
 
 ## Device summary
 
