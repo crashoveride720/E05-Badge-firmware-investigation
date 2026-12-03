@@ -1,5 +1,6 @@
 package org.e05.diagnostic;
 
+import androidx.core.widget.NestedScrollView;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -36,6 +37,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.Button;
+import android.widget.ArrayAdapter;
+import android.widget.ListView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -52,6 +55,10 @@ import com.jieli.bluetooth.interfaces.rcsp.callback.BTRcspEventCallback;
 import com.jieli.bluetooth.interfaces.rcsp.callback.OnTaskStateListener;
 import com.jieli.bluetooth.utils.JL_Log;
 import com.jieli.filebrowse.bean.SDCardBean;
+import com.jieli.filebrowse.bean.FileStruct;
+import com.jieli.filebrowse.bean.Folder;
+import com.jieli.filebrowse.FileBrowseManager;
+import com.jieli.filebrowse.interfaces.FileObserver;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -88,6 +95,7 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_GIF = 46;
     private static final int REQ_EXPORT_FIRMWARE = 47;
     private static final int REQ_PICK_VIDEO = 48;
+    private static final int REQ_SAVE_DIAGNOSTICS = 49;
     private static final UUID E05_SERVICE_UUID = UUID.fromString("c2e6fd00-e966-1000-8000-bef9c223df6a");
     private static final UUID E05_WRITE_UUID = UUID.fromString("c2e6fd02-e966-1000-8000-bef9c223df6a");
     private static final UUID E05_NOTIFY_UUID = UUID.fromString("c2e6fd01-e966-1000-8000-bef9c223df6a");
@@ -109,7 +117,7 @@ public class MainActivity extends Activity {
     private UsbMassStorageReader.Result usbResult;
     private Button usbInspectButton, usbExportButton;
     private Button trafficToggleButton, trafficSaveButton;
-    private Button rcspConnectButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton, videoUploadButton, bindButton;
+    private Button rcspConnectButton, storageManagerButton, browseFilesButton, photoUploadButton, a2dProbeButton, videoInfoButton, gifUploadButton, videoUploadButton, bindButton;
     private Button otaCheckButton, firmwareDownloadButton, firmwareExportButton, firmwareUpdateButton;
     private int a2dSequence;
     private int videoDialWidth;
@@ -134,6 +142,13 @@ public class MainActivity extends Activity {
     private final Queue<byte[]> a2dWriteQueue = new ArrayDeque<>();
     private boolean a2dWriteQueueActive;
     private RCSPController rcspController;
+    private SDCardBean selectedStorage;
+    private FileBrowseManager fileBrowseManager;
+    private AlertDialog fileBrowserDialog;
+    private ArrayAdapter<String> fileBrowserAdapter;
+    private final Map<String, FileStruct> remoteFileByLabel = new LinkedHashMap<>();
+    private SDCardBean browsingStorage;
+
     private boolean rcspConnected;
     private boolean photoTransferActive;
     private boolean photoPreparationActive;
@@ -147,7 +162,17 @@ public class MainActivity extends Activity {
     private BluetoothDevice selected;
     private TextView status;
     private TextView output;
-    private Button scanButton, connectButton, readButton, dumpButton, firmwareButton;
+    private Button scanButton, connectButton, readButton, dumpButton, firmwareButton, diagnosticsExportButton;
+    private boolean rcspConnecting;
+    private final Runnable rcspConnectTimeout = () -> {
+        if (rcspConnecting && !rcspConnected) {
+            rcspConnecting = false;
+            CrashDiagnostics.log("RCSP", "Connection attempt timed out after 25 seconds; device=" + safeSelectedAddress());
+            setStatus("JieLi RCSP did not report a connection within 25 seconds. Export diagnostics for analysis.");
+            append("RCSP connection timeout. The app remains available; no automatic retry was started.");
+            refreshButtons();
+        }
+    };
     private boolean scanning;
     private boolean connected;
     private int readIndex;
@@ -174,6 +199,8 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        CrashDiagnostics.install(getApplicationContext());
+        CrashDiagnostics.log("LIFECYCLE", "MainActivity.onCreate; savedState=" + (state != null));
         buildUi();
         BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
         adapter = manager == null ? null : manager.getAdapter();
@@ -191,23 +218,44 @@ public class MainActivity extends Activity {
     }
 
     private void initializeRcsp() {
+        CrashDiagnostics.log("RCSP", "Initialization requested");
+        append("Initializing JieLi RCSP SDK...");
         try {
+            boolean sdkAlreadyInitialized = RCSPController.isInit();
+            CrashDiagnostics.log("RCSP", "SDK already initialized=" + sdkAlreadyInitialized);
             BluetoothOption option = BluetoothOption.createDefaultOption()
                     .setPriority(BluetoothOption.PREFER_BLE)
                     .setMandatoryUseBLE(true)
                     .setUseDeviceAuth(true)
                     .setMtu(BluetoothConstant.BLE_MTU_MAX)
                     .setBleScanMode(2);
-            if (!RCSPController.isInit()) RCSPController.init(getApplicationContext(), option);
+            CrashDiagnostics.log("RCSP", "Bluetooth options created; BLE mandatory, device auth enabled.");
+            if (!RCSPController.isInit()) {
+                CrashDiagnostics.log("RCSP", "Calling RCSPController.init");
+                RCSPController.init(getApplicationContext(), option);
+                CrashDiagnostics.log("RCSP", "RCSPController.init returned");
+            }
             rcspController = RCSPController.getInstance();
+            if (rcspController == null) throw new IllegalStateException("RCSPController.getInstance() returned null");
+            CrashDiagnostics.log("RCSP", "Controller acquired; registering RCSP event callback");
             rcspController.addBTRcspEventCallback(rcspEventCallback);
+            if (rcspController.getBtOperation() == null) throw new IllegalStateException("JieLi Bluetooth operation is null");
+            CrashDiagnostics.log("RCSP", "Registering Bluetooth callback");
             rcspController.getBtOperation().registerBluetoothCallback(rcspBluetoothCallback);
             JL_Log.setTagPrefix("E05");
-            JL_Log.setLogOutput(line -> trafficRecorder.record("JIE LI SDK", "BIDIRECTIONAL",
-                    "SDK_LOG", null, null, line == null ? null : line.getBytes(StandardCharsets.UTF_8), null, null));
-            append("JieLi RCSP SDK initialized. SDK logs and received BLE data are included in traffic capture.");
-        } catch (Exception e) {
-            append("JieLi RCSP initialization failed: " + e.getMessage());
+            JL_Log.setLogOutput(line -> {
+                String value = line == null ? "" : line;
+                trafficRecorder.record("JIE LI SDK", "BIDIRECTIONAL", "SDK_LOG", null, null,
+                        value.getBytes(StandardCharsets.UTF_8), null, null);
+                if (!value.isEmpty()) CrashDiagnostics.log("JIELI_SDK", value.length() > 3000 ? value.substring(0, 3000) : value);
+            });
+            CrashDiagnostics.log("RCSP", "SDK initialization and callback registration completed");
+            append("JieLi RCSP SDK initialized. Persistent diagnostics and traffic capture are active.");
+        } catch (RuntimeException | LinkageError e) {
+            rcspController = null;
+            CrashDiagnostics.log("RCSP_INIT_FAILURE", "JieLi SDK initialization failed", e);
+            append("JieLi RCSP initialization failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            setStatus("JieLi initialization failed. Export diagnostic log (button 21).");
         }
     }
 
@@ -217,6 +265,12 @@ public class MainActivity extends Activity {
                     device == null ? null : device.getAddress());
             runOnUiThread(() -> {
                 rcspConnected = state == StateCode.CONNECTION_OK;
+                if (rcspConnected) {
+                    rcspConnecting = false;
+                    handler.removeCallbacks(rcspConnectTimeout);
+                }
+                CrashDiagnostics.log("RCSP_CALLBACK", "onConnection state=" + state + ", connected=" + rcspConnected
+                        + ", device=" + (device == null ? "unknown" : device.getAddress()));
                 if (!rcspConnected) {
                     videoDialWidth = 0;
                     videoDialHeight = 0;
@@ -265,6 +319,12 @@ public class MainActivity extends Activity {
     };
 
     private void connectRcsp() {
+        CrashDiagnostics.log("RCSP", "Button 10 pressed; selected=" + safeSelectedAddress()
+                + ", connected=" + rcspConnected + ", connecting=" + rcspConnecting);
+        if (rcspConnecting) {
+            setStatus("JieLi RCSP connection is already in progress.");
+            return;
+        }
         if (!hasBluetoothPermissions()) {
             requestBluetoothPermissions();
             return;
@@ -296,12 +356,28 @@ public class MainActivity extends Activity {
             videoDialBackgroundState = 0;
             refreshButtons();
             setStatus("Connecting through JieLi RCSP...");
+            rcspConnecting = true;
+            refreshButtons();
+            CrashDiagnostics.log("RCSP", "Calling connectDevice; protocol=BLE; device=" + safeSelectedAddress());
             trafficRecorder.record("JIE LI RCSP", "PHONE_TO_BADGE", "CONNECT_REQUEST",
                     null, null, null, null, selected.getAddress());
             rcspController.connectDevice(selected, BluetoothConstant.PROTOCOL_TYPE_BLE);
-        } catch (Exception e) {
-            setStatus("RCSP connect failed: " + e.getMessage());
+            CrashDiagnostics.log("RCSP", "connectDevice returned without synchronous exception");
+            handler.removeCallbacks(rcspConnectTimeout);
+            handler.postDelayed(rcspConnectTimeout, 25000);
+        } catch (RuntimeException | LinkageError e) {
+            rcspConnecting = false;
+            handler.removeCallbacks(rcspConnectTimeout);
+            CrashDiagnostics.log("RCSP_CONNECT_FAILURE", "JieLi connectDevice failed", e);
+            setStatus("RCSP connect failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            append("Connection request failed. Diagnostic details were saved locally.");
+            refreshButtons();
         }
+    }
+
+    private String safeSelectedAddress() {
+        try { return selected == null ? "none" : selected.getAddress(); }
+        catch (SecurityException e) { return "permission-denied"; }
     }
 
     private void sendBindRequest() {
@@ -988,6 +1064,178 @@ public class MainActivity extends Activity {
         refreshButtons();
     }
 
+
+    private void showStorageManager() {
+        if (!rcspConnected || rcspController == null) {
+            setStatus("Connect through JieLi RCSP before viewing E05 storage.");
+            return;
+        }
+        try {
+            FileOpImpl fileOp = FileOpImpl.instance(rcspController.getRcspOp());
+            List<SDCardBean> storages = fileOp.getOnlineStorage();
+            if (storages == null || storages.isEmpty()) {
+                setStatus("JieLi returned no storage entries.");
+                append("Storage inventory: empty or unavailable.");
+                trafficRecorder.record("RCSP_STORAGE", "BADGE_TO_PHONE", "STORAGE_LIST_EMPTY",
+                        null, null, null, null, "getOnlineStorage returned no entries");
+                return;
+            }
+            List<SDCardBean> available = new ArrayList<>();
+            List<String> labels = new ArrayList<>();
+            for (SDCardBean storage : storages) {
+                if (storage == null) continue;
+                available.add(storage);
+                String label = storage.getName() + " | " + (storage.isOnline() ? "online" : "offline")
+                        + " | " + (storage.isFlash() ? "internal flash" : "removable/other")
+                        + " | handler " + storage.getDevHandler();
+                labels.add(label);
+                trafficRecorder.record("RCSP_STORAGE", "BADGE_TO_PHONE", "STORAGE_ENTRY",
+                        null, null, null, null, label);
+            }
+            if (available.isEmpty()) {
+                setStatus("No usable storage entries were returned.");
+                return;
+            }
+            String[] options = labels.toArray(new String[0]);
+            new AlertDialog.Builder(this)
+                    .setTitle("E05 storage — select upload destination")
+                    .setItems(options, (dialog, which) -> {
+                        selectedStorage = available.get(which);
+                        append("Selected E05 storage destination: " + options[which]);
+                        trafficRecorder.record("RCSP_STORAGE", "LOCAL", "STORAGE_SELECTED",
+                                null, null, null, null, options[which]);
+                        setStatus("Upload destination: " + selectedStorage.getName());
+                    })
+                    .setNegativeButton("Close", null)
+                    .show();
+            append("E05 storage inventory returned " + available.size() + " entr" + (available.size() == 1 ? "y." : "ies."));
+            setStatus("Storage inventory loaded. Select the destination for uploads.");
+        } catch (RuntimeException | LinkageError e) {
+            CrashDiagnostics.log("RCSP_STORAGE_FAILURE", "Unable to query online storage", e);
+            setStatus("Storage query failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
+
+    // Directory listing follows the pinned JieLi RCSP SDK V4.2.0 API.
+    private final FileObserver e05FileObserver = new FileObserver() {
+        @Override public void onFileReceiver(List<FileStruct> files) {
+            runOnUiThread(() -> {
+                if (files == null || fileBrowserAdapter == null) return;
+                for (FileStruct file : files) {
+                    if (file == null) continue;
+                    String label = (file.isFile() ? "[FILE] " : "[DIR] ") + file.getName();
+                    remoteFileByLabel.put(label, file);
+                    fileBrowserAdapter.add(label);
+                }
+                append("E05 directory returned " + files.size() + " entries.");
+            });
+        }
+        @Override public void onFileReadStop(boolean isEnd) {
+            runOnUiThread(() -> setStatus(isEnd ? "Directory listing complete." : "Directory page loaded."));
+        }
+        @Override public void onFileReadStart() { runOnUiThread(() -> setStatus("Reading E05 directory...")); }
+        @Override public void onFileReadFailed(int reason) {
+            runOnUiThread(() -> { setStatus("E05 directory read failed: " + reason); append("FileBrowseManager error: " + reason); });
+        }
+        @Override public void onSdCardStatusChange(List<SDCardBean> cards) {
+            runOnUiThread(() -> append("E05 storage status changed."));
+        }
+        @Override public void OnFlayCallback(boolean success) { }
+    };
+
+    private void chooseStorageForBrowsing() {
+        if (!rcspConnected || rcspController == null) {
+            setStatus("Connect using JieLi RCSP before browsing files.");
+            return;
+        }
+        try {
+            FileOpImpl op = FileOpImpl.instance(rcspController.getRcspOp());
+            List<SDCardBean> online = op.getOnlineStorage();
+            List<SDCardBean> choices = new ArrayList<>();
+            List<String> labels = new ArrayList<>();
+            if (online != null) for (SDCardBean card : online) {
+                if (card != null && card.isOnline()) {
+                    choices.add(card);
+                    labels.add(card.getName() + " — handler " + card.getDevHandler());
+                }
+            }
+            if (choices.isEmpty()) { setStatus("The E05 reported no online storage."); return; }
+            new AlertDialog.Builder(this).setTitle("Select E05 storage")
+                    .setItems(labels.toArray(new String[0]), (d, which) -> openRemoteBrowser(choices.get(which)))
+                    .setNegativeButton("Cancel", null).show();
+        } catch (Exception e) { setStatus("Cannot enumerate E05 storage: " + e.getMessage()); }
+    }
+
+    private void openRemoteBrowser(SDCardBean storage) {
+        try {
+            FileOpImpl op = FileOpImpl.instance(rcspController.getRcspOp());
+            fileBrowseManager = FileBrowseManager.getInstance();
+            browsingStorage = storage;
+            remoteFileByLabel.clear();
+            LinearLayout content = new LinearLayout(this);
+            content.setOrientation(LinearLayout.VERTICAL);
+            TextView path = new TextView(this);
+            path.setPadding(16, 12, 16, 12);
+            path.setText(storage.getName() + " /");
+            content.addView(path);
+            ListView list = new ListView(this);
+            fileBrowserAdapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, new ArrayList<>());
+            list.setAdapter(fileBrowserAdapter);
+            content.addView(list, new LinearLayout.LayoutParams(-1, (int)(420 * getResources().getDisplayMetrics().density)));
+            fileBrowserDialog = new AlertDialog.Builder(this).setTitle("E05 file browser")
+                    .setView(content).setNegativeButton("Close", null)
+                    .setNeutralButton("Back", (d, w) -> {
+                        if (fileBrowseManager != null && browsingStorage != null) {
+                            int result = fileBrowseManager.backBrowse(browsingStorage, true);
+                            append("Back navigation result: " + result);
+                        }
+                    }).create();
+            list.setOnItemClickListener((parent, view, position, id) -> {
+                String label = fileBrowserAdapter.getItem(position);
+                FileStruct item = remoteFileByLabel.get(label);
+                if (item == null) return;
+                if (!item.isFile()) {
+                    int result = fileBrowseManager.appenBrowse(item, browsingStorage);
+                    append("Entered folder " + item.getName() + " (result " + result + ").");
+                    if (result == 0) { remoteFileByLabel.clear(); fileBrowserAdapter.clear(); }
+                } else showRemoteFileDetails(item);
+            });
+            fileBrowseManager.addFileObserver(e05FileObserver);
+            Folder current = op.getCurrentFolder(storage);
+            if (current == null) {
+                setStatus("The SDK has no current folder for this storage.");
+                append("Browse initialization stopped: getCurrentFolder returned null.");
+            } else {
+                int result = fileBrowseManager.listFiles(current, 0);
+                setStatus("Directory request submitted (result " + result + ").");
+            }
+            fileBrowserDialog.setOnDismissListener(d -> {
+                if (fileBrowseManager != null) fileBrowseManager.removeFileObserver(e05FileObserver);
+                fileBrowserAdapter = null;
+                fileBrowserDialog = null;
+            });
+            fileBrowserDialog.show();
+        } catch (Exception | LinkageError e) {
+            setStatus("E05 file browser failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            append("Browser error: " + e);
+        }
+    }
+
+    private void showRemoteFileDetails(FileStruct file) {
+        String details = "Name: " + file.getName()
+                + "\nType: file"
+                + "\nStorage: " + (browsingStorage == null ? "unknown" : browsingStorage.getName())
+                + "\nDevice index: " + file.getDevIndex()
+                + "\nCluster: " + file.getCluster()
+                + "\n\nThe SDK browser returns metadata. The readBigFile method exists, but the ReadFileParam byte-output contract has not yet been confirmed for this E05 firmware. Export is intentionally not invoked until verified.";
+        new AlertDialog.Builder(this).setTitle("Remote file").setMessage(details)
+                .setPositiveButton("OK", null).show();
+        trafficRecorder.record("RCSP_STORAGE", "LOCAL", "REMOTE_FILE_SELECTED", null, null,
+                null, null, "name=" + file.getName() + ", cluster=" + file.getCluster()
+                        + ", devIndex=" + file.getDevIndex());
+    }
+
     private void startPhotoTransfer(File file) {
         if (!rcspConnected || file == null || !file.isFile()) {
             failPhotoQueue("RCSP is not connected or a prepared photo is missing.");
@@ -996,7 +1244,7 @@ public class MainActivity extends Activity {
         try {
             FileOpImpl fileOp = FileOpImpl.instance(rcspController.getRcspOp());
             List<SDCardBean> storages = fileOp.getOnlineStorage();
-            SDCardBean target = null;
+            SDCardBean target = selectedStorage != null && selectedStorage.isOnline() ? selectedStorage : null;
             if (storages != null) {
                 for (SDCardBean storage : storages) {
                     if (storage != null && storage.isOnline() && storage.isFlash()) {
@@ -1137,9 +1385,19 @@ public class MainActivity extends Activity {
     }
 
     private void buildUi() {
+        // The outer ScrollView must contain the heading, status, and every action
+        // button. Previously only the diagnostic output was scrollable, leaving
+        // the lower controls unreachable on shorter phone displays.
+        ScrollView pageScroll = new ScrollView(this);
+        pageScroll.setFillViewport(false);
+        pageScroll.setVerticalScrollBarEnabled(true);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(20, 18, 20, 18);
+        pageScroll.addView(root, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+
         TextView heading = new TextView(this);
         heading.setText("E05 UTILITY");
         heading.setTextSize(23);
@@ -1159,16 +1417,19 @@ public class MainActivity extends Activity {
         trafficToggleButton = addButton(root, "8. Start traffic capture");
         trafficSaveButton = addButton(root, "9. Save traffic capture (.json)");
         rcspConnectButton = addButton(root, "10. Connect using JieLi RCSP");
-        photoUploadButton = addButton(root, "11. Upload photo(s) to E05");
-        a2dProbeButton = addButton(root, "12. Query E05 display size (A2D)");
-        videoInfoButton = addButton(root, "13. Query video-dial capabilities");
-        gifUploadButton = addButton(root, "14. Upload animated GIF to E05");
-        videoUploadButton = addButton(root, "15. Upload video file to E05");
-        bindButton = addButton(root, "16. Read E05 identity (bind request)");
-        otaCheckButton = addButton(root, "17. Check for firmware update");
-        firmwareDownloadButton = addButton(root, "18. Download firmware package");
-        firmwareExportButton = addButton(root, "19. Export downloaded firmware package");
-        firmwareUpdateButton = addButton(root, "20. Firmware flashing disabled (validation pending)");
+        storageManagerButton = addButton(root, "11. View E05 storage");
+        browseFilesButton = addButton(root, "12. Browse E05 files");
+        diagnosticsExportButton = addButton(root, "22. Export diagnostic log (.txt)");
+        photoUploadButton = addButton(root, "12. Upload photo(s) to E05");
+        a2dProbeButton = addButton(root, "13. Query E05 display size (A2D)");
+        videoInfoButton = addButton(root, "14. Query video-dial capabilities");
+        gifUploadButton = addButton(root, "15. Upload animated GIF to E05");
+        videoUploadButton = addButton(root, "16. Upload video file to E05");
+        bindButton = addButton(root, "17. Read E05 identity (bind request)");
+        otaCheckButton = addButton(root, "18. Check for firmware update");
+        firmwareDownloadButton = addButton(root, "19. Download firmware package");
+        firmwareExportButton = addButton(root, "20. Export downloaded firmware package");
+        firmwareUpdateButton = addButton(root, "21. Firmware flashing disabled (validation pending)");
         scanButton.setOnClickListener(v -> startScan());
         connectButton.setOnClickListener(v -> connectSelected());
         readButton.setOnClickListener(v -> readDeviceInformation());
@@ -1179,6 +1440,9 @@ public class MainActivity extends Activity {
         trafficToggleButton.setOnClickListener(v -> toggleTrafficCapture());
         trafficSaveButton.setOnClickListener(v -> saveTrafficCapture());
         rcspConnectButton.setOnClickListener(v -> connectRcsp());
+        storageManagerButton.setOnClickListener(v -> showStorageManager());
+        browseFilesButton.setOnClickListener(v -> chooseStorageForBrowsing());
+        diagnosticsExportButton.setOnClickListener(v -> exportDiagnostics());
         photoUploadButton.setOnClickListener(v -> choosePhoto());
         a2dProbeButton.setOnClickListener(v -> queryPictureSize());
         videoInfoButton.setOnClickListener(v -> queryVideoDialInfo());
@@ -1188,15 +1452,17 @@ public class MainActivity extends Activity {
         otaCheckButton.setOnClickListener(v -> checkFirmwareUpdate());
         firmwareDownloadButton.setOnClickListener(v -> downloadFirmwarePackage());
         firmwareExportButton.setOnClickListener(v -> exportFirmwarePackage());
-        firmwareUpdateButton.setOnClickListener(v -> confirmFirmwareUpdate());
-        ScrollView scroll = new ScrollView(this);
+
+        // Keep diagnostic text in its own bounded viewport so it cannot make
+        // the action-button page unnecessarily long.
         output = new TextView(this);
         output.setTextSize(13);
         output.setTextIsSelectable(true);
         output.setPadding(0, 14, 0, 0);
-        scroll.addView(output);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(root);
+        int logHeight = (int) (160 * getResources().getDisplayMetrics().density);
+        root.addView(output, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, logHeight));
+        setContentView(pageScroll);
     }
 
     private Button addButton(LinearLayout parent, String label) {
@@ -1227,9 +1493,13 @@ public class MainActivity extends Activity {
         trafficToggleButton.setText(trafficRecorder.isEnabled() ? "8. Stop traffic capture" : "8. Start traffic capture");
         trafficSaveButton.setEnabled(trafficRecorder.size() > 0);
         if (rcspConnectButton != null) {
-            rcspConnectButton.setEnabled(selected != null && !rcspConnected && !connected);
-            rcspConnectButton.setText(rcspConnected ? "10. JieLi RCSP connected" : "10. Connect using JieLi RCSP");
+            rcspConnectButton.setEnabled(selected != null && !rcspConnected && !rcspConnecting && !connected);
+            rcspConnectButton.setText(rcspConnected ? "10. JieLi RCSP connected"
+                    : (rcspConnecting ? "10. Connecting to E05..." : "10. Connect using JieLi RCSP"));
         }
+        if (diagnosticsExportButton != null) diagnosticsExportButton.setEnabled(true);
+        if (storageManagerButton != null) storageManagerButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive);
+        if (browseFilesButton != null) browseFilesButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive);
         if (photoUploadButton != null) photoUploadButton.setEnabled(rcspConnected && !photoTransferActive
                 && !photoPreparationActive && !gifTransferActive && !firmwareUpdateActive);
         if (a2dProbeButton != null) a2dProbeButton.setEnabled(rcspConnected && !photoTransferActive && !gifTransferActive && !firmwareUpdateActive);
@@ -1727,6 +1997,15 @@ public class MainActivity extends Activity {
         refreshButtons();
     }
 
+    private void exportDiagnostics() {
+        CrashDiagnostics.log("EXPORT", "User requested diagnostic log export");
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TITLE, "E05-diagnostics.txt");
+        startActivityForResult(intent, REQ_SAVE_DIAGNOSTICS);
+    }
+
     private void saveTrafficCapture() {
         if (trafficRecorder.size() == 0) { toast("No traffic events captured yet."); return; }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
@@ -1799,6 +2078,15 @@ public class MainActivity extends Activity {
         }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
+        if (requestCode == REQ_SAVE_DIAGNOSTICS) {
+            try {
+                CrashDiagnostics.copyTo(this, uri);
+                toast("Persistent E05 diagnostic log exported.");
+            } catch (Exception e) {
+                toast("Diagnostic export failed: " + e.getMessage());
+            }
+            return;
+        }
         try (OutputStream stream = getContentResolver().openOutputStream(uri)) {
             if (stream == null) throw new IllegalStateException("Could not open destination.");
             if (requestCode == REQ_SAVE_TRAFFIC) {
@@ -1843,7 +2131,19 @@ public class MainActivity extends Activity {
         Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
 
+    @Override protected void onPause() {
+        CrashDiagnostics.log("LIFECYCLE", "MainActivity.onPause; rcspConnected=" + rcspConnected + ", rcspConnecting=" + rcspConnecting);
+        super.onPause();
+    }
+
+    @Override protected void onStop() {
+        CrashDiagnostics.log("LIFECYCLE", "MainActivity.onStop; rcspConnected=" + rcspConnected + ", rcspConnecting=" + rcspConnecting);
+        super.onStop();
+    }
+
     @Override protected void onDestroy() {
+        CrashDiagnostics.log("LIFECYCLE", "MainActivity.onDestroy; changingConfigurations=" + isChangingConfigurations());
+        handler.removeCallbacks(rcspConnectTimeout);
         super.onDestroy();
         try { if (scanner != null && scanning) scanner.stopScan(scanCallback); } catch (Exception ignored) {}
         try { if (gatt != null) gatt.close(); } catch (Exception ignored) {}
